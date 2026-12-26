@@ -90,6 +90,18 @@ final class PrivateProxyClientFormats {
                         + c.getString("clientAddress") + "\nDNS = 1.1.1.1\n\n[Peer]\nPublicKey = "
                         + c.getString("serverPublicKey") + "\nEndpoint = " + authority
                         + "\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 25\n";
+            case "tsubasa": {
+                String clientAddress = StringUtils.defaultIfBlank(c.getString("clientAddress"), "10.67.1.0/24");
+                String handshakeServer = c.getString("handshakeServer");
+                StringBuilder uri = new StringBuilder("tsubasa://").append(url(c.getString("password"))).append("@")
+                        .append(authority).append("?ip=").append(url(clientAddress));
+                if (StringUtils.isNotBlank(handshakeServer)) {
+                    uri.append("&look=quic&sni=").append(url(handshakeServer));
+                } else {
+                    uri.append("&obfs=tls");
+                }
+                return uri.append("#").append(label).toString();
+            }
             case "shadowtls":
                 return null;
             case "mixed":
@@ -478,6 +490,40 @@ final class PrivateProxyClientFormats {
         outbound.put("settings", Map.of("vnext", List.of(server)));
         outbound.put("streamSettings", stream);
         return outbound;
+    }
+
+    /** Yamabiko 桌面/命令行客户端可直接使用的 yamabiko.toml 配置片段。 */
+    static String yamabikoConfig(String name, String host, int port, JSONObject c) {
+        String link = uri("tsubasa", name, host, port, c);
+        String tunAddr = tsubasaHostCidr(c.getString("clientAddress"), 2);
+        String safeName = StringUtils.defaultIfBlank(name, "tsubasa").replace("\\", "\\\\").replace("\"", "\\\"");
+        return "# 保存为 yamabiko.toml 后运行：yamabiko -config yamabiko.toml\n"
+                + "nodes = [\"" + link + "\"]\n"
+                + "active = \"" + safeName + "\"\n"
+                + "tun-addr = \"" + tunAddr + "\"\n";
+    }
+
+    /** 节点自检时传给 Agent yamabiko 引擎的参数；使用 .254 避免占用客户端常用的 .2 地址。 */
+    static Map<String, Object> yamabikoProbe(String host, int port, JSONObject c) {
+        Map<String, Object> spec = new LinkedHashMap<>();
+        spec.put("server", authority(host) + ":" + port);
+        spec.put("password", c.getString("password"));
+        spec.put("tunAddr", tsubasaHostCidr(c.getString("clientAddress"), 254));
+        if (StringUtils.isNotBlank(c.getString("handshakeServer"))) {
+            spec.put("handshakeServer", c.getString("handshakeServer"));
+        }
+        return spec;
+    }
+
+    static String tsubasaHostCidr(String cidr, int hostOctet) {
+        String raw = StringUtils.defaultIfBlank(StringUtils.trimToEmpty(cidr), "10.67.1.0/24");
+        String ip = StringUtils.substringBefore(raw, "/");
+        String prefix = StringUtils.defaultIfBlank(StringUtils.substringAfter(raw, "/"), "24");
+        String[] octets = ip.split("\\.");
+        if (octets.length == 4) {
+            return octets[0] + "." + octets[1] + "." + octets[2] + "." + hostOctet + "/" + prefix;
+        }
+        return "10.67.1." + hostOctet + "/24";
     }
 
     static String authority(String host) {

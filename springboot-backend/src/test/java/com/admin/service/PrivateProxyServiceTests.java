@@ -137,6 +137,9 @@ class PrivateProxyServiceTests {
         proxy.setRouteRules("[{\"match\":\"domain_suffix\",\"values\":[\"example.com\"],\"exit\":\"mysterium:US\"}]");
         assertTrue(routing.active(proxy));
         assertFalse(ProxyRoutingService.supports("wireguard"));
+        assertFalse(ProxyRoutingService.supports("tsubasa"));
+        assertTrue(PrivateProxyService.isUdpAdvancedRuntime("tsubasa"));
+        assertEquals("Tsubasa", PrivateProxyService.protocolLabel("tsubasa"));
     }
 
     @Test void existingRemoteTokenCanSwitchMysteriumWithoutResettingTheLink() {

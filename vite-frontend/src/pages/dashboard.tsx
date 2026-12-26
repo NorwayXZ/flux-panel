@@ -171,6 +171,7 @@ const proxyProtocolLabel: Record<PrivateProxyItem["proxyType"], string> = {
   tuic: "TUIC v5",
   shadowtls: "ShadowTLS",
   wireguard: "WireGuard",
+  tsubasa: "Tsubasa",
 };
 
 export default function DashboardPage() {
@@ -1435,9 +1436,12 @@ export default function DashboardPage() {
                             </div>
                             <p className="mt-1 truncate text-xs text-default-500">
                               {proxyProtocolLabel[proxy.proxyType]} ·{" "}
-                              {["hysteria2", "tuic", "wireguard"].includes(
-                                proxy.proxyType,
-                              )
+                              {[
+                                "hysteria2",
+                                "tuic",
+                                "wireguard",
+                                "tsubasa",
+                              ].includes(proxy.proxyType)
                                 ? "UDP"
                                 : "TCP"}{" "}
                               · 端口 {proxy.listenPort}

@@ -609,7 +609,7 @@ public class SystemSelfCheckService {
         for (Map<String, Object> row : jdbcTemplate.queryForList(
                 "SELECT id,name,node_id AS nodeId,listen_port AS port,proxy_type AS proxyType FROM private_proxy WHERE state='active'")) {
             String type = Objects.toString(row.get("proxyType"), "").toLowerCase();
-            addExpected(result, row, List.of("hysteria2", "tuic", "wireguard").contains(type) ? "udp" : "tcp", "private_proxy");
+            addExpected(result, row, List.of("hysteria2", "tuic", "wireguard", "tsubasa").contains(type) ? "udp" : "tcp", "private_proxy");
         }
         for (Map<String, Object> row : jdbcTemplate.queryForList(
                 "SELECT id,name,node_id AS nodeId,control_port AS port FROM port_pool WHERE status=1")) {

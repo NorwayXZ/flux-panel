@@ -137,6 +137,7 @@ interface ProxyForm {
   tls: boolean;
   serverName: string;
   obfs: boolean;
+  quicCamouflage: boolean;
   handshakeServer: string;
   connectHost: string;
 }
@@ -179,6 +180,8 @@ const ROUTER_AGENT_VERSION = "2.76.0";
 const ROUTER_RULES_AGENT_VERSION = "2.79.0";
 /** Cloudflare WARP exits. */
 const WARP_AGENT_VERSION = "2.82.0";
+/** Tsubasa anti-loss tunnel and Yamabiko self-check. */
+const TSUBASA_AGENT_VERSION = "2.85.0";
 const NEW_PROTOCOLS: PrivateProxyType[] = [
   "shadowsocks2022",
   "vless_xhttp",
@@ -218,6 +221,7 @@ const initialForm = (): ProxyForm => ({
   tls: false,
   serverName: "",
   obfs: false,
+  quicCamouflage: false,
   handshakeServer: AUTO_CAMOUFLAGE,
   connectHost: "",
 });
@@ -241,6 +245,7 @@ const protocolMeta: Record<
   tuic: { label: "TUIC v5", access: "QUIC / UUID" },
   shadowtls: { label: "ShadowTLS", access: "伪装 TLS / 密钥" },
   wireguard: { label: "WireGuard", access: "设备 VPN 配置" },
+  tsubasa: { label: "Tsubasa", access: "抗丢包隧道 / Yamabiko" },
 };
 
 const protocolHints: Partial<Record<PrivateProxyType, string>> = {
@@ -256,6 +261,8 @@ const protocolHints: Partial<Record<PrivateProxyType, string>> = {
     "基于 TLS、能减少流量特征的新协议；客户端需支持 AnyTLS（mihomo、sing-box、Shadowrocket）。",
   shadowtls:
     "握手时借用真实网站的 TLS，内部是 SS 2022；没有通用链接，请用 Clash 或 sing-box 订阅导入。",
+  tsubasa:
+    "专为高丢包跨国线路设计的抗丢包 UDP 隧道（自带前向纠错 FEC、后量子密钥交换与 TCP 流加速）；需搭配 Yamabiko 客户端使用（支持 Windows / macOS / Linux，暂不支持安卓）。",
 };
 
 const protocolGroups: Record<
@@ -278,7 +285,7 @@ const protocolGroups: Record<
   },
   cdn: { label: "CDN 中转", protocols: ["vless", "vmess"] },
   quic: { label: "QUIC 加速", protocols: ["hysteria2", "tuic"] },
-  vpn: { label: "设备组网", protocols: ["wireguard"] },
+  vpn: { label: "隧道与组网", protocols: ["wireguard", "tsubasa"] },
 };
 
 const usesSecret = (proxyType: PrivateProxyType) =>
@@ -289,6 +296,7 @@ const usesSecret = (proxyType: PrivateProxyType) =>
     "tuic",
     "anytls",
     "shadowtls",
+    "tsubasa",
   ].includes(proxyType);
 const usesAccount = (proxyType: PrivateProxyType) =>
   proxyType === "socks5" || proxyType === "http" || proxyType === "mixed";
@@ -300,6 +308,7 @@ const isAdvancedRuntime = (proxyType: PrivateProxyType) =>
     "hysteria2",
     "tuic",
     "wireguard",
+    "tsubasa",
     "anytls",
     "shadowsocks2022",
     "vmess",
@@ -307,7 +316,8 @@ const isAdvancedRuntime = (proxyType: PrivateProxyType) =>
     "shadowtls",
   ].includes(proxyType);
 const transportLabel = (proxyType: PrivateProxyType) => {
-  if (["hysteria2", "tuic", "wireguard"].includes(proxyType)) return "UDP";
+  if (["hysteria2", "tuic", "wireguard", "tsubasa"].includes(proxyType))
+    return "UDP";
   if (proxyType === "shadowsocks" || proxyType === "shadowsocks2022")
     return "TCP + UDP";
 
@@ -416,7 +426,7 @@ export default function PrivateProxyPage() {
     nodeId?: number | string,
   ) => {
     if (!EXIT_PROXY_TYPES.includes(proxyType))
-      return "家宽出口暂不支持 WireGuard。";
+      return `家宽出口暂不支持 ${protocolMeta[proxyType].label}。`;
     const requiredVersion = NEW_PROTOCOLS.includes(proxyType)
       ? PROTOCOL_AGENT_VERSION
       : ROUTED_EXIT_PROXY_TYPES.includes(proxyType)
@@ -550,9 +560,16 @@ export default function PrivateProxyPage() {
 
   /** 新协议在旧版本 Agent 上不能创建时返回原因。 */
   const protocolBlockedReason = () => {
-    if (!NEW_PROTOCOLS.includes(form.proxyType) || !form.nodeId) return "";
+    if (!form.nodeId) return "";
     const node = nodes.find((item) => String(item.id) === form.nodeId);
 
+    if (
+      form.proxyType === "tsubasa" &&
+      node &&
+      !versionAtLeast(node.version, TSUBASA_AGENT_VERSION)
+    )
+      return `该节点的 Agent 版本是 ${node.version || "未知"}，Tsubasa 需要升级到 ${TSUBASA_AGENT_VERSION} 或更高。`;
+    if (!NEW_PROTOCOLS.includes(form.proxyType)) return "";
     if (node && !versionAtLeast(node.version, PROTOCOL_AGENT_VERSION))
       return `该节点的 Agent 版本是 ${node.version || "未知"}，${protocolMeta[form.proxyType].label} 需要升级到 ${PROTOCOL_AGENT_VERSION} 或更高。`;
 
@@ -574,6 +591,12 @@ export default function PrivateProxyPage() {
       return toast.error("请填写 REALITY 伪装域名");
     if (form.proxyType === "shadowtls" && !form.handshakeServer.trim())
       return toast.error("请填写握手网站");
+    if (
+      form.proxyType === "tsubasa" &&
+      form.quicCamouflage &&
+      !form.handshakeServer.trim()
+    )
+      return toast.error("请填写 QUIC 伪装网站");
     const blockedProtocol = protocolBlockedReason();
 
     if (blockedProtocol) return toast.error(blockedProtocol);
@@ -618,7 +641,9 @@ export default function PrivateProxyPage() {
       handshakeServer:
         form.proxyType === "shadowtls"
           ? form.handshakeServer.trim()
-          : undefined,
+          : form.proxyType === "tsubasa" && form.quicCamouflage
+            ? form.handshakeServer.trim()
+            : undefined,
       connectHost: form.connectHost.trim() || undefined,
     });
 
@@ -928,7 +953,14 @@ export default function PrivateProxyPage() {
           ? [["混淆密码", clientConfig.obfsPassword]]
           : []),
         ...(clientConfig.handshakeServer
-          ? [["握手网站", clientConfig.handshakeServer]]
+          ? [
+              [
+                clientConfig.proxyType === "tsubasa"
+                  ? "QUIC 伪装网站"
+                  : "握手网站",
+                clientConfig.handshakeServer,
+              ],
+            ]
           : []),
         ...(clientConfig.innerPassword
           ? [["SS 2022 密钥", clientConfig.innerPassword]]
@@ -943,7 +975,14 @@ export default function PrivateProxyPage() {
           ? [["服务器公钥", clientConfig.serverPublicKey]]
           : []),
         ...(clientConfig.clientAddress
-          ? [["客户端地址", clientConfig.clientAddress]]
+          ? [
+              [
+                clientConfig.proxyType === "tsubasa"
+                  ? "隧道网段"
+                  : "客户端地址",
+                clientConfig.clientAddress,
+              ],
+            ]
           : []),
       ]
     : [];
@@ -1520,7 +1559,9 @@ export default function PrivateProxyPage() {
                 form.proxyType !== "shadowsocks" && (
                   <Input
                     className={
-                      form.proxyType === "tuic" || form.proxyType === "anytls"
+                      form.proxyType === "tuic" ||
+                      form.proxyType === "anytls" ||
+                      form.proxyType === "tsubasa"
                         ? "md:col-span-2"
                         : ""
                     }
@@ -1528,9 +1569,11 @@ export default function PrivateProxyPage() {
                       form.proxyType === "hysteria2" ||
                       form.proxyType === "tuic"
                         ? "QUIC 使用 UDP；请确认节点防火墙和云厂商安全组已放行该端口。"
-                        : form.proxyType === "shadowtls"
-                          ? "ShadowTLS 外层的密码；内层 SS 2022 密钥由面板生成。"
-                          : "自动使用节点生成的 TLS 证书，订阅和连接信息里附带证书指纹。"
+                        : form.proxyType === "tsubasa"
+                          ? "Tsubasa 使用 UDP（开启 QUIC 伪装时建议用 443 端口）；请确认节点防火墙和云厂商安全组已放行 UDP 端口。"
+                          : form.proxyType === "shadowtls"
+                            ? "ShadowTLS 外层的密码；内层 SS 2022 密钥由面板生成。"
+                            : "自动使用节点生成的 TLS 证书，订阅和连接信息里附带证书指纹。"
                     }
                     endContent={
                       <Button
@@ -1633,6 +1676,36 @@ export default function PrivateProxyPage() {
                   }
                 />
               )}
+              {form.proxyType === "tsubasa" && (
+                <>
+                  <Switch
+                    className="md:col-span-2"
+                    isSelected={form.quicCamouflage}
+                    onValueChange={(value) =>
+                      setForm({
+                        ...form,
+                        quicCamouflage: value,
+                        handshakeServer:
+                          form.handshakeServer || AUTO_CAMOUFLAGE,
+                      })
+                    }
+                  >
+                    伪装为 Chrome HTTP/3（QUIC）浏览器流量（关闭时默认使用无特征混淆，开启时建议监听
+                    443 端口）
+                  </Switch>
+                  {form.quicCamouflage && (
+                    <CamouflagePicker
+                      className="md:col-span-2"
+                      label="QUIC 伪装网站（建议选择支持 HTTP/3 的站点）"
+                      nodeId={form.nodeId ? Number(form.nodeId) : undefined}
+                      value={form.handshakeServer}
+                      onChange={(value) =>
+                        setForm({ ...form, handshakeServer: value })
+                      }
+                    />
+                  )}
+                </>
+              )}
               {form.proxyType === "hysteria2" && (
                 <Switch
                   className="md:col-span-2"
@@ -1681,7 +1754,7 @@ export default function PrivateProxyPage() {
                 setForm({ ...form, connectHost: value })
               }
             />
-            {form.proxyType !== "wireguard" ? (
+            {form.proxyType !== "wireguard" && form.proxyType !== "tsubasa" ? (
               <Textarea
                 description={
                   isAdvancedRuntime(form.proxyType)
@@ -1698,8 +1771,9 @@ export default function PrivateProxyPage() {
               />
             ) : (
               <div className="rounded-md border border-divider bg-default-50 px-3 py-3 text-sm text-default-600">
-                WireGuard 由节点独立运行时管理，仅支持 Linux 节点 Agent
-                2.38.0+；来源 IP 白名单不适用于 WireGuard。
+                {form.proxyType === "tsubasa"
+                  ? `Tsubasa 由节点独立运行时管理，仅支持 Linux 节点（amd64 / arm64，Agent ${TSUBASA_AGENT_VERSION}+）；来源 IP 白名单不适用于 Tsubasa。`
+                  : "WireGuard 由节点独立运行时管理，仅支持 Linux 节点 Agent 2.38.0+；来源 IP 白名单不适用于 WireGuard。"}
               </div>
             )}
             {isAdmin && (

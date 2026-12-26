@@ -2,6 +2,8 @@
 
 本文件是各版本的一行摘要汇总（原 README「近期版本」栏目）。每个版本的完整说明见仓库 `.github/release-notes.md` 与 [GitHub Releases](https://github.com/NorwayXZ/flux-panel/releases)。
 
+`2.85.0` 私人代理与用户授权新增 Tsubasa 抗丢包 UDP 隧道协议：节点按需下载并校验 SHA-256 的 `tsubasa-tun` / `yamabiko` `v312.25` 运行时，支持无特征混淆与 Chrome HTTP/3（QUIC）伪装、流量统计、端到端自检、`tsubasa://` 分享链接及独立 Yamabiko 订阅。面板和 Agent 均为 `2.85.0`。
+
 `2.84.12` 汇总模块整理、统一检测和问题处理流程，同时保留并行合入的入口容灾审查修复；修正移除接口的运行测试。仅更新面板，Agent 保持 `2.84.7`。
 
 `2.84.11` 入口容灾审查修复：探测源故障不再算入口丢包，差中最优需要明显收益，入口离线和 DNS 被改发送通知，删除当前入口节点后自动迁移 DNS，节点短暂断连以 TCP 为准，节点 IP 修改自动同步，容灾检测独立线程。Agent 保持 `2.84.7`；容灾组新增两列。

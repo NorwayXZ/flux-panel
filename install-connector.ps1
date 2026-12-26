@@ -1,9 +1,9 @@
-param(
+﻿param(
     [string]$ServerAddr,
     [string]$Secret,
     [ValidateSet("amd64", "arm64")]
     [string]$Architecture = "",
-    [string]$Release = "2.84.7",
+    [string]$Release = "2.85.0",
     [switch]$Uninstall
 )
 

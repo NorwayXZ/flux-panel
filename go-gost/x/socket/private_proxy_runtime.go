@@ -87,6 +87,7 @@ type privateProxyRuntimeResponse struct {
 	Transport       string `json:"transport,omitempty"`
 	Path            string `json:"path,omitempty"`
 	Method          string `json:"method,omitempty"`
+	HandshakeServer string `json:"handshakeServer,omitempty"`
 }
 
 type privateProxyRuntimeTraffic struct {
@@ -130,9 +131,13 @@ type privateProxyRuntimeManager struct {
 	directory string
 	binary    string
 	// binaryMu guards binaryUsable, set once the binary is known to start.
-	binaryMu     sync.Mutex
-	binaryUsable bool
-	processes    map[string]*exec.Cmd
+	binaryMu             sync.Mutex
+	binaryUsable         bool
+	tsubasaBinaryMu      sync.Mutex
+	tsubasaBinaryUsable  bool
+	yamabikoBinaryMu     sync.Mutex
+	yamabikoBinaryUsable bool
+	processes            map[string]*exec.Cmd
 	stopping     map[string]bool
 	wireguards   map[string]*wireGuardRuntime
 }
@@ -188,6 +193,9 @@ func (m *privateProxyRuntimeManager) add(request privateProxyRuntimeRequest) (pr
 		if request.ProxyType == "wireguard" {
 			return privateProxyRuntimeResponse{}, errors.New("WireGuard does not support a routed exit")
 		}
+		if request.ProxyType == "tsubasa" {
+			return privateProxyRuntimeResponse{}, errors.New("Tsubasa does not support a routed exit")
+		}
 		if request.OutboundProxyPort < 1 || request.OutboundProxyPort > 65535 ||
 			request.OutboundProxyUsername == "" || request.OutboundProxyPassword == "" {
 			return privateProxyRuntimeResponse{}, errors.New("invalid private proxy outbound route")
@@ -222,12 +230,22 @@ func (m *privateProxyRuntimeManager) add(request privateProxyRuntimeRequest) (pr
 		}
 		return m.response(existing), nil
 	}
-	if err := m.ensureBinary(); err != nil {
+	if request.ProxyType == "tsubasa" {
+		if err := m.ensureTsubasaBinary(); err != nil {
+			return privateProxyRuntimeResponse{}, err
+		}
+	} else if err := m.ensureBinary(); err != nil {
 		return privateProxyRuntimeResponse{}, err
 	}
 	state, err := newPrivateProxyRuntimeState(request)
 	if err != nil {
 		return privateProxyRuntimeResponse{}, err
+	}
+	if state.ProxyType == "tsubasa" {
+		state.ServerAddress, state.ClientAddress, err = m.availableTsubasaAddresses(state.Name)
+		if err != nil {
+			return privateProxyRuntimeResponse{}, err
+		}
 	}
 	if state.ProxyType != "wireguard" {
 		state.ControllerPort, err = m.availableControllerPort(state.Name)
@@ -306,6 +324,9 @@ func (m *privateProxyRuntimeManager) traffic(name string) (privateProxyRuntimeTr
 	}
 	if state.ProxyType == "wireguard" {
 		return m.wireGuardTraffic(name)
+	}
+	if state.ProxyType == "tsubasa" {
+		return m.tsubasaTraffic(state)
 	}
 	if state.ControllerPort < 1 {
 		return privateProxyRuntimeTraffic{}, errors.New("private proxy runtime traffic endpoint is unavailable; restart the runtime after upgrading Agent")
@@ -393,6 +414,9 @@ func (m *privateProxyRuntimeManager) stop(name string) {
 func (m *privateProxyRuntimeManager) ensureRunning(state privateProxyRuntimeState) error {
 	if state.ProxyType == "wireguard" {
 		return m.ensureWireGuardRunning(state)
+	}
+	if state.ProxyType == "tsubasa" {
+		return m.ensureTsubasaRunning(state)
 	}
 	m.mu.Lock()
 	if cmd := m.processes[state.Name]; cmd != nil && processAlive(cmd) {
@@ -559,6 +583,10 @@ func newPrivateProxyRuntimeState(request privateProxyRuntimeRequest) (privatePro
 		state.ServerAddress = fmt.Sprintf("10.66.%d.1/24", subnet)
 		state.ClientAddress = fmt.Sprintf("10.66.%d.2/32", subnet)
 	}
+	if request.ProxyType == "tsubasa" {
+		state.Version = tsubasaRuntimeVersion
+		state.ServerAddress, state.ClientAddress = defaultTsubasaAddresses(request.Name)
+	}
 	return state, nil
 }
 
@@ -570,7 +598,7 @@ func (m *privateProxyRuntimeManager) writeStateAndConfig(state privateProxyRunti
 	if err := writeRuntimeFile(m.statePath(state.Name), stateBytes, 0600); err != nil {
 		return err
 	}
-	if state.ProxyType == "wireguard" {
+	if state.ProxyType == "wireguard" || state.ProxyType == "tsubasa" {
 		return nil
 	}
 	if err := m.writeCertificate(state); err != nil {
@@ -797,7 +825,7 @@ func (m *privateProxyRuntimeManager) removeFiles(name string) error {
 func (m *privateProxyRuntimeManager) response(s privateProxyRuntimeState) privateProxyRuntimeResponse {
 	response := privateProxyRuntimeResponse{Version: s.Version, ClientID: s.ClientID, ClientPrivateKey: s.ClientPrivateKey,
 		ClientAddress: s.ClientAddress, ServerPublicKey: s.ServerPublicKey, ServerAddress: s.ServerAddress, ServerName: s.ServerName,
-		Transport: s.Transport, Path: s.Path, Method: s.Method}
+		Transport: s.Transport, Path: s.Path, Method: s.Method, HandshakeServer: s.HandshakeServer}
 	if s.usesTLS() {
 		response.CertSHA256, response.PublicKeySHA256 = certificatePins(m.certPath(s.Name))
 	}
@@ -908,6 +936,11 @@ func normalizeRuntimeOptions(r *privateProxyRuntimeRequest) error {
 		if err := checkShadowsocks2022Key(r.Method, key); err != nil {
 			return err
 		}
+	case "tsubasa":
+		r.Method, r.InnerPassword = "", ""
+		if r.HandshakeServer != "" && !serverNamePattern.MatchString(r.HandshakeServer) {
+			return errors.New("invalid Tsubasa QUIC camouflage server")
+		}
 	default:
 		r.Method, r.InnerPassword, r.HandshakeServer = "", "", ""
 	}
@@ -930,6 +963,9 @@ func normalizeRuntimeOptions(r *privateProxyRuntimeRequest) error {
 	}
 	if len(cidrs) > 0 && r.ProxyType == "wireguard" {
 		return errors.New("WireGuard does not support allowed sources")
+	}
+	if len(cidrs) > 0 && r.ProxyType == "tsubasa" {
+		return errors.New("Tsubasa does not support allowed sources")
 	}
 	r.AllowedCIDRs = cidrs
 	return nil
@@ -963,7 +999,7 @@ func runtimeTransport(transport, path string) map[string]interface{} {
 }
 
 func udpRuntimeType(proxyType string) bool {
-	return proxyType == "hysteria2" || proxyType == "tuic" || proxyType == "wireguard"
+	return proxyType == "hysteria2" || proxyType == "tuic" || proxyType == "wireguard" || proxyType == "tsubasa"
 }
 
 func sameStrings(a, b []string) bool {
@@ -1024,7 +1060,7 @@ func (m *privateProxyRuntimeManager) keyPath(name string) string {
 
 func supportedAdvancedProxyType(value string) bool {
 	switch value {
-	case "trojan", "hysteria2", "tuic", "wireguard", "anytls", "shadowsocks2022", "vmess", "vless", "shadowtls":
+	case "trojan", "hysteria2", "tuic", "wireguard", "tsubasa", "anytls", "shadowsocks2022", "vmess", "vless", "shadowtls":
 		return true
 	}
 	return false

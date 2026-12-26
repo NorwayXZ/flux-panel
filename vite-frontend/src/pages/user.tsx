@@ -200,6 +200,7 @@ const grantProxyLabels: Record<GrantProxyType, string> = {
   tuic: "TUIC v5",
   shadowtls: "ShadowTLS",
   wireguard: "WireGuard",
+  tsubasa: "Tsubasa",
 };
 const isAdvancedGrantProxy = (proxyType: GrantProxyType) =>
   [
@@ -207,6 +208,7 @@ const isAdvancedGrantProxy = (proxyType: GrantProxyType) =>
     "hysteria2",
     "tuic",
     "wireguard",
+    "tsubasa",
     "anytls",
     "shadowsocks2022",
     "vmess",
@@ -216,7 +218,9 @@ const isAdvancedGrantProxy = (proxyType: GrantProxyType) =>
 const grantUsesAccount = (proxyType: GrantProxyType) =>
   proxyType === "socks5" || proxyType === "http" || proxyType === "mixed";
 const grantUsesSecret = (proxyType: GrantProxyType) =>
-  ["trojan", "hysteria2", "tuic", "anytls", "shadowtls"].includes(proxyType);
+  ["trojan", "hysteria2", "tuic", "anytls", "shadowtls", "tsubasa"].includes(
+    proxyType,
+  );
 const grantIsReality = (proxyType: GrantProxyType) =>
   proxyType === "vless_reality" || proxyType === "vless_xhttp";
 const supportsGrantSpeedLimit = (proxyType: GrantProxyType) =>
@@ -2759,7 +2763,7 @@ export default function UserPage() {
                         <Input
                           className="md:col-span-2"
                           description={
-                            ["hysteria2", "tuic"].includes(
+                            ["hysteria2", "tuic", "tsubasa"].includes(
                               proxyGrantEditor.proxyType,
                             )
                               ? "该协议使用 UDP，请同时放行节点防火墙和云厂商安全组端口。"
@@ -2810,6 +2814,13 @@ export default function UserPage() {
                         <div className="md:col-span-2 border-y border-divider py-3 text-sm text-default-600">
                           创建后自动生成独立 WireGuard 客户端配置。该协议使用
                           UDP，节点 Agent 需为 2.40.0 或更高版本。
+                        </div>
+                      )}
+                      {proxyGrantEditor.proxyType === "tsubasa" && (
+                        <div className="md:col-span-2 border-y border-divider py-3 text-sm text-default-600">
+                          创建后生成 Tsubasa 分享链接与 Yamabiko 订阅。仅支持
+                          Linux 节点（amd64 / arm64），节点 Agent 需为 2.85.0
+                          或更高版本。
                         </div>
                       )}
                     </div>

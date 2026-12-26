@@ -296,6 +296,9 @@ func TestPrivateProxyRuntimeOptionValidation(t *testing.T) {
 		{ProxyType: "trojan", Password: "short"},
 		{ProxyType: "trojan", Password: "test-password-123", AllowedCIDRs: []string{"1.2.3.4"}},
 		{ProxyType: "wireguard", Password: "test-password-123", AllowedCIDRs: []string{"1.2.3.0/24"}},
+		{ProxyType: "tsubasa", Password: "test-password-123", AllowedCIDRs: []string{"1.2.3.0/24"}},
+		{ProxyType: "tsubasa", Password: "short"},
+		{ProxyType: "tsubasa", Password: "test-password-123", privateProxyRuntimeOptions: privateProxyRuntimeOptions{HandshakeServer: "bad host/name"}},
 		{ProxyType: "hysteria2", Password: "test-password-123", privateProxyRuntimeOptions: privateProxyRuntimeOptions{ObfsPassword: "short"}},
 	}
 	for i, request := range bad {
@@ -376,5 +379,114 @@ func TestProbeErrorDropsColourCodes(t *testing.T) {
 	err := probeError("failed", "\x1b[31mERROR\x1b[0m[0000] dial tcp: refused")
 	if strings.Contains(err.Error(), "\x1b") || !strings.Contains(err.Error(), "ERROR[0000] dial tcp: refused") {
 		t.Fatalf("unexpected error text %q", err.Error())
+	}
+}
+
+func TestTsubasaRuntimeSubnetsArgsAndTraffic(t *testing.T) {
+	manager := &privateProxyRuntimeManager{directory: t.TempDir(), processes: map[string]*exec.Cmd{}, stopping: map[string]bool{}}
+	serverOne, clientOne, err := manager.availableTsubasaAddresses("proxy-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := privateProxyRuntimeState{
+		Name: "proxy-a", ProxyType: "tsubasa", ListenPort: 24443, Password: "test-password-123",
+		ServerAddress: serverOne, ClientAddress: clientOne, ControllerPort: 23457, HandshakeServer: "www.cloudflare.com",
+	}
+	if err := manager.writeStateAndConfig(first); err != nil {
+		t.Fatal(err)
+	}
+	// Another runtime whose hash collides or shares the directory must never reuse proxy-a's /24.
+	serverTwo, clientTwo, err := manager.availableTsubasaAddresses("proxy-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if serverTwo == serverOne || clientTwo == clientOne {
+		t.Fatalf("Tsubasa subnets collided: %s vs %s", serverOne, serverTwo)
+	}
+	// Force a hash collision check by saving a different name with proxy-b's chosen subnet.
+	saved := privateProxyRuntimeState{Name: "proxy-collision", ProxyType: "tsubasa", ServerAddress: serverTwo, ClientAddress: clientTwo}
+	if err := manager.writeStateAndConfig(saved); err != nil {
+		t.Fatal(err)
+	}
+	serverThree, clientThree, err := manager.availableTsubasaAddresses("proxy-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if serverThree == serverTwo || clientThree == clientTwo || serverThree == serverOne {
+		t.Fatalf("Tsubasa subnet collision was not avoided: %s / %s / %s", serverOne, serverTwo, serverThree)
+	}
+
+	args := strings.Join(tsubasaServerArgs(first), " ")
+	for _, expected := range []string{"-mode server", "-listen :24443", "-tun-addr " + serverOne, "-gateway -fec -streams -multi", "-control 127.0.0.1:23457", "-look-site www.cloudflare.com:443"} {
+		if !strings.Contains(args, expected) {
+			t.Fatalf("missing %q in args: %s", expected, args)
+		}
+	}
+	if strings.Contains(args, first.Password) {
+		t.Fatalf("password must never appear in CLI args: %s", args)
+	}
+	env := tsubasaCommandEnv(first.Password)
+	foundEnv := false
+	for _, item := range env {
+		if item == "TSUBASA_PASSWORD="+first.Password {
+			foundEnv = true
+		}
+	}
+	if !foundEnv {
+		t.Fatal("TSUBASA_PASSWORD missing from command environment")
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/v1/users" {
+			http.NotFound(response, request)
+			return
+		}
+		_, _ = response.Write([]byte(`[{"name":"","bytes_from_client":4096,"bytes_to_client":8192},{"name":"peer2","bytes_from_client":1024,"bytes_to_client":2048}]`))
+	}))
+	defer server.Close()
+	first.ControllerPort = server.Listener.Addr().(*net.TCPAddr).Port
+	if err := manager.writeStateAndConfig(first); err != nil {
+		t.Fatal(err)
+	}
+	traffic, err := manager.traffic(first.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if traffic.InFlow != 5120 || traffic.OutFlow != 10240 {
+		t.Fatalf("unexpected Tsubasa traffic: %#v", traffic)
+	}
+}
+
+func TestYamabikoProbeTOMLAndArchiveVerification(t *testing.T) {
+	obfsTOML, err := yamabikoProbeTOML(31080, tsubasaProbeSpec{
+		Server: "127.0.0.1:24443", Password: "test-password-123", TunAddr: "10.67.5.254/24",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(obfsTOML, "mode = \"proxy\"\nserver = \"127.0.0.1:24443\"\nsocks-listen = \"127.0.0.1:31080\"\ntun-addr = \"10.67.5.254/24\"") ||
+		!strings.Contains(obfsTOML, "[obfs]\nenabled = true\nprefix = \"tls\"") || strings.Contains(obfsTOML, "look =") {
+		t.Fatalf("unexpected obfs probe TOML:\n%s", obfsTOML)
+	}
+
+	quicTOML, err := yamabikoProbeTOML(31081, tsubasaProbeSpec{
+		Server: "203.0.113.10:443", Password: "test-password-123", TunAddr: "10.67.8.254/24", HandshakeServer: "www.cloudflare.com",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Top-level look keys must appear before [fec] / [obfs] sections.
+	if strings.Index(quicTOML, "look = \"quic\"") > strings.Index(quicTOML, "[fec]") ||
+		!strings.Contains(quicTOML, "look-name = \"www.cloudflare.com\"") ||
+		!strings.Contains(quicTOML, "[obfs]\nenabled = false") {
+		t.Fatalf("unexpected QUIC probe TOML:\n%s", quicTOML)
+	}
+
+	badArchive := filepath.Join(t.TempDir(), "bad.tar.gz")
+	if err := os.WriteFile(badArchive, []byte("not-a-valid-release"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyArchiveExtractBinary(badArchive, filepath.Join(t.TempDir(), "tsubasa-tun"), "tsubasa-tun", tsubasaArchiveSHA256["tsubasa-312.25-linux-amd64.tar.gz"]); err == nil {
+		t.Fatal("tampered archive must fail SHA-256 verification")
 	}
 }

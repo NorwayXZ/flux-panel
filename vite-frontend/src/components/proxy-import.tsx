@@ -3,7 +3,7 @@ import type { PrivateProxyClientConfig } from "@/api";
 import { useEffect, useState } from "react";
 import { Button } from "@heroui/button";
 import { Textarea } from "@heroui/input";
-import { Copy, Download, QrCode } from "lucide-react";
+import { Copy, Download, ExternalLink, QrCode } from "lucide-react";
 import toast from "react-hot-toast";
 
 import ProxyQr from "@/components/proxy-qr";
@@ -37,11 +37,13 @@ export default function ProxyImport({ proxyId, config }: ProxyImportProps) {
   }, [proxyId]);
 
   const clash = Boolean(config.clash);
-  const singBox = config.proxyType !== "vless_xhttp";
+  const yamabiko = config.proxyType === "tsubasa";
+  const singBox = !yamabiko && config.proxyType !== "vless_xhttp";
 
-  if (!token || (!clash && !singBox)) return null;
+  if (!token || (!clash && !singBox && !yamabiko)) return null;
   const clashUrl = subscriptionUrl(token, "clash", proxyId);
   const singBoxUrl = subscriptionUrl(token, "singbox", proxyId);
+  const yamabikoUrl = subscriptionUrl(token, "yamabiko", proxyId);
   const name = encodeURIComponent(config.name);
 
   const copy = async (value: string, label: string) => {
@@ -50,6 +52,13 @@ export default function ProxyImport({ proxyId, config }: ProxyImportProps) {
   };
 
   const rows = [
+    yamabiko && {
+      key: "yamabiko",
+      label: "Yamabiko",
+      hint: "Tsubasa 官方客户端（Windows / macOS / Linux），在面板粘贴订阅或上面的 tsubasa:// 链接",
+      url: yamabikoUrl,
+      download: "https://github.com/AFK-in-RL/yamabiko/releases",
+    },
     clash && {
       key: "clash",
       label: "Clash / mihomo",
@@ -69,7 +78,8 @@ export default function ProxyImport({ proxyId, config }: ProxyImportProps) {
     label: string;
     hint: string;
     url: string;
-    open: string;
+    open?: string;
+    download?: string;
   }[];
 
   return (
@@ -93,15 +103,30 @@ export default function ProxyImport({ proxyId, config }: ProxyImportProps) {
             <span className="text-xs text-default-500">{row.hint}</span>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button
-              as="a"
-              color="primary"
-              href={row.open}
-              size="sm"
-              startContent={<Download size={15} />}
-            >
-              一键导入
-            </Button>
+            {row.open && (
+              <Button
+                as="a"
+                color="primary"
+                href={row.open}
+                size="sm"
+                startContent={<Download size={15} />}
+              >
+                一键导入
+              </Button>
+            )}
+            {row.download && (
+              <Button
+                as="a"
+                color="primary"
+                href={row.download}
+                rel="noreferrer"
+                size="sm"
+                startContent={<ExternalLink size={15} />}
+                target="_blank"
+              >
+                下载 Yamabiko
+              </Button>
+            )}
             <Button
               size="sm"
               startContent={<Copy size={15} />}
@@ -124,14 +149,16 @@ export default function ProxyImport({ proxyId, config }: ProxyImportProps) {
           )}
         </div>
       ))}
-      {clash && (
+      {(clash || config.yamabiko) && (
         <div>
           <button
             className="text-xs text-default-500 underline-offset-2 hover:underline"
             type="button"
             onClick={() => setShowYaml(!showYaml)}
           >
-            {showYaml ? "收起" : "查看"} Clash 配置内容（手动编辑配置文件时用）
+            {showYaml ? "收起" : "查看"}{" "}
+            {config.yamabiko ? "yamabiko.toml" : "Clash"}{" "}
+            配置内容（手动编辑配置文件时用）
           </button>
           {showYaml && (
             <div className="mt-2 space-y-2">
@@ -140,13 +167,18 @@ export default function ProxyImport({ proxyId, config }: ProxyImportProps) {
                 classNames={{ input: "font-mono text-xs" }}
                 maxRows={12}
                 minRows={4}
-                value={config.clash}
+                value={config.yamabiko || config.clash}
               />
               <Button
                 size="sm"
                 startContent={<Copy size={15} />}
                 variant="flat"
-                onPress={() => copy(config.clash || "", "Clash 配置")}
+                onPress={() =>
+                  copy(
+                    config.yamabiko || config.clash || "",
+                    config.yamabiko ? "yamabiko.toml 配置" : "Clash 配置",
+                  )
+                }
               >
                 复制配置内容
               </Button>

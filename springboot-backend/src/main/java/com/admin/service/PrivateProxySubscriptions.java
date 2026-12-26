@@ -24,15 +24,21 @@ final class PrivateProxySubscriptions {
     /** 请求里指定的格式优先；否则按客户端的 User-Agent 判断。 */
     static String detectFormat(String format, String userAgent) {
         String requested = StringUtils.trimToEmpty(format).toLowerCase(Locale.ROOT);
-        if (List.of("base64", "clash", "singbox").contains(requested)) return requested;
+        if (List.of("base64", "clash", "singbox", "yamabiko").contains(requested)) return requested;
         if ("sing-box".equals(requested)) return "singbox";
+        if ("tsubasa".equals(requested)) return "yamabiko";
         String agent = StringUtils.defaultString(userAgent).toLowerCase(Locale.ROOT);
+        if (agent.contains("yamabiko") || agent.contains("tsubasa")) return "yamabiko";
         if (agent.contains("sing-box") || agent.startsWith("sfa") || agent.startsWith("sfi") || agent.startsWith("sfm")
                 || agent.startsWith("sft")) {
             return "singbox";
         }
         if (agent.contains("clash") || agent.contains("mihomo") || agent.contains("stash")) return "clash";
         return "base64";
+    }
+
+    static String yamabikoProfile(List<String> uris) {
+        return uris.isEmpty() ? "" : String.join("\n", uris) + "\n";
     }
 
     static String base64(List<String> uris) {

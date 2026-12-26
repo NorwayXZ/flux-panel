@@ -65,10 +65,13 @@ public class PrivateProxyService {
     private static final String MIN_ADVANCED_GRANT_AGENT_VERSION = "2.40.0";
     /** 新协议、自检、独立运行时白名单、修改端口和重置密钥需要的 Agent 版本 */
     static final String MIN_PROTOCOL_AGENT_VERSION = "2.62.0";
+    /** Tsubasa 抗丢包隧道（含 Yamabiko 自检）需要的 Agent 版本 */
+    static final String MIN_TSUBASA_AGENT_VERSION = "2.85.0";
     static final java.util.Set<String> NEW_PROTOCOL_TYPES = java.util.Set.of(
             "shadowsocks2022", "vless_xhttp", "vless", "vmess", "anytls", "shadowtls");
     private static final String DEFAULT_TLS_SERVER_NAME = "cloudnest.local";
     private static final String DEFAULT_SHADOWTLS_SERVER = "www.microsoft.com";
+    private static final String DEFAULT_TSUBASA_QUIC_SERVER = "www.cloudflare.com";
     private final PrivateProxyMapper proxyMapper;
     private final NodeMapper nodeMapper;
     private final UserMapper userMapper;
@@ -145,6 +148,10 @@ public class PrivateProxyService {
         if ("vless_reality".equals(proxyType)
                 && !AgentVersionUtil.isAtLeast(node.getVersion(), MIN_REALITY_AGENT_VERSION)) {
             return R.err("VLESS+REALITY 需要节点 Agent " + MIN_REALITY_AGENT_VERSION + " 或更高版本");
+        }
+        if ("tsubasa".equals(proxyType)
+                && !AgentVersionUtil.isAtLeast(node.getVersion(), MIN_TSUBASA_AGENT_VERSION)) {
+            return R.err("Tsubasa 需要节点 Agent " + MIN_TSUBASA_AGENT_VERSION + " 或更高版本，请先升级该节点");
         }
         if (NEW_PROTOCOL_TYPES.contains(proxyType)
                 && !AgentVersionUtil.isAtLeast(node.getVersion(), MIN_PROTOCOL_AGENT_VERSION)) {
@@ -311,6 +318,14 @@ public class PrivateProxyService {
                 spec.method = "2022-blake3-aes-128-gcm";
                 spec.innerPassword = randomKey(16);
                 return R.ok();
+            case "tsubasa":
+                spec.password = password;
+                if (password.length() < 8) return R.err("Tsubasa 密钥至少 8 位");
+                if (StringUtils.isNotBlank(dto.getHandshakeServer()) && !"none".equalsIgnoreCase(dto.getHandshakeServer().trim())) {
+                    spec.handshakeServer = camouflageInput(dto.getHandshakeServer());
+                    if (spec.handshakeServer == null) return R.err("请填写有效的 QUIC 伪装网站域名，不要包含协议或路径");
+                }
+                return R.ok();
             default:
                 // Trojan、AnyTLS、Hysteria2、TUIC、WireGuard
                 spec.password = password;
@@ -342,6 +357,9 @@ public class PrivateProxyService {
             "www.amd.com", "www.intel.com", "www.samsung.com", "www.tesla.com", "www.yahoo.com",
             "addons.mozilla.org", "www.mozilla.org", "www.oracle.com", "www.cisco.com", "www.dell.com",
             "www.sony.com", "www.speedtest.net", "www.lovelive-anime.jp", "www.logitech.com");
+    /** Tsubasa QUIC 伪装自动选择候选：在大陆未封锁且开启了 HTTP/3 (QUIC) 的大型站点 */
+    static final List<String> TSUBASA_QUIC_CANDIDATES = List.of(
+            "www.cloudflare.com", "www.speedtest.net", "www.mozilla.org", "addons.mozilla.org", "www.bing.com");
 
     /** 留空或 auto 表示自动选择；否则返回规范化后的域名，格式不对返回 null。 */
     private String camouflageInput(String value) {
@@ -355,6 +373,13 @@ public class PrivateProxyService {
      * 节点 Agent 不支持检测时，自动选择使用默认网站，手动填写的不检测。
      */
     private R settleCamouflage(Spec spec, Node node, String proxyType) {
+        if ("tsubasa".equals(proxyType)) {
+            if (StringUtils.isBlank(spec.handshakeServer)) return R.ok();
+            R chosen = chooseCamouflage(node, spec.handshakeServer, DEFAULT_TSUBASA_QUIC_SERVER, TSUBASA_QUIC_CANDIDATES);
+            if (chosen.getCode() != 0) return chosen;
+            spec.handshakeServer = (String) chosen.getData();
+            return R.ok();
+        }
         boolean shadowTls = "shadowtls".equals(proxyType);
         if (!shadowTls && !isRealityType(proxyType)) return R.ok();
         String target = shadowTls ? spec.handshakeServer : spec.serverName;
@@ -367,11 +392,15 @@ public class PrivateProxyService {
 
     /** 返回选定的域名（R.data）。 */
     private R chooseCamouflage(Node node, String target, String fallback) {
+        return chooseCamouflage(node, target, fallback, CAMOUFLAGE_CANDIDATES);
+    }
+
+    private R chooseCamouflage(Node node, String target, String fallback, List<String> candidates) {
         if (!AgentVersionUtil.isAtLeast(node.getVersion(), MIN_TARGET_PROBE_AGENT_VERSION)) {
             return R.ok(AUTO_CAMOUFLAGE.equals(target) ? fallback : target);
         }
         boolean auto = AUTO_CAMOUFLAGE.equals(target);
-        List<JSONObject> results = probeCamouflage(node, auto ? CAMOUFLAGE_CANDIDATES : List.of(target));
+        List<JSONObject> results = probeCamouflage(node, auto ? candidates : List.of(target));
         if (results == null) return R.err("检测伪装站失败：节点没有响应，请稍后再试");
         for (JSONObject result : results) {
             if (result.getBooleanValue("ok")) return R.ok(result.getString("domain"));
@@ -507,6 +536,7 @@ public class PrivateProxyService {
             case "anytls":
             case "hysteria2":
             case "wireguard":
+            case "tsubasa":
                 spec.password = randomPassword(20);
                 break;
             case "tuic":
@@ -653,7 +683,7 @@ public class PrivateProxyService {
         String proxyType = proxy.getProxyType();
         JSONObject c = new JSONObject();
         if (!"vmess".equals(proxyType) && !"vless".equals(proxyType)) c.put("password", spec.password);
-        if (!List.of("wireguard", "shadowsocks2022", "shadowtls").contains(proxyType)) {
+        if (!List.of("wireguard", "tsubasa", "shadowsocks2022", "shadowtls").contains(proxyType)) {
             boolean plainTransport = ("vmess".equals(proxyType) || "vless".equals(proxyType)) && !spec.tls;
             String serverName = plainTransport ? spec.serverName
                     : StringUtils.defaultIfBlank(spec.serverName, StringUtils.defaultIfBlank(data.getString("serverName"), DEFAULT_TLS_SERVER_NAME));
@@ -706,6 +736,22 @@ public class PrivateProxyService {
                 c.put("clientAddress", clientAddress);
                 break;
             }
+            case "tsubasa": {
+                String clientAddress = data.getString("clientAddress");
+                if (StringUtils.isBlank(clientAddress)) {
+                    throw new IllegalStateException("Agent 返回的 Tsubasa 隧道地址不完整");
+                }
+                proxy.setAuthUsername("Tsubasa");
+                c.put("clientAddress", clientAddress);
+                if (StringUtils.isNotBlank(data.getString("serverAddress"))) {
+                    c.put("serverAddress", data.getString("serverAddress"));
+                }
+                String handshake = StringUtils.defaultIfBlank(data.getString("handshakeServer"), spec.handshakeServer);
+                if (StringUtils.isNotBlank(handshake)) {
+                    c.put("handshakeServer", handshake);
+                }
+                break;
+            }
             default:
                 break;
         }
@@ -752,7 +798,9 @@ public class PrivateProxyService {
 
     private R checkAllowedSources(String proxyType, Node node, List<String> cidrs) {
         if (cidrs.isEmpty()) return R.ok();
-        if ("wireguard".equals(proxyType)) return R.err("WireGuard 暂不支持来源 IP 白名单，请先留空");
+        if ("wireguard".equals(proxyType) || "tsubasa".equals(proxyType)) {
+            return R.err(protocolLabel(proxyType) + " 暂不支持来源 IP 白名单，请先留空");
+        }
         if (isAdvancedRuntime(proxyType) && !AgentVersionUtil.isAtLeast(node.getVersion(), MIN_PROTOCOL_AGENT_VERSION)) {
             return R.err(protocolLabel(proxyType) + " 的来源 IP 白名单需要节点 Agent " + MIN_PROTOCOL_AGENT_VERSION + " 或更高版本");
         }
@@ -872,7 +920,7 @@ public class PrivateProxyService {
             return updateRouting(id, exitType, country, null, rulesForUpdate(proxy));
         }
         if (!ExitPoolService.SUPPORTED_PROXY_TYPES.contains(proxy.getProxyType())) {
-            return R.err("家宽出口暂不支持 WireGuard");
+            return R.err("家宽出口暂不支持 " + protocolLabel(proxy.getProxyType()));
         }
         if (!"active".equals(proxy.getState())) return R.err("只有运行中的代理可以修改出口，请先恢复代理");
         Node node = nodeMapper.selectById(proxy.getNodeId());
@@ -1169,7 +1217,7 @@ public class PrivateProxyService {
         if (!isAdmin()) return R.err("家宽出口目前仅管理员可以配置");
         if (StringUtils.isBlank(exitCountry)) return R.err("请选择出口国家");
         if (!ExitPoolService.SUPPORTED_PROXY_TYPES.contains(proxyType)) {
-            return R.err("家宽出口暂不支持 WireGuard");
+            return R.err("家宽出口暂不支持 " + protocolLabel(proxyType));
         }
         String minimum = ExitPoolService.minAgentVersion(proxyType);
         if (!AgentVersionUtil.isAtLeast(node.getVersion(), minimum)) {
@@ -1276,6 +1324,9 @@ public class PrivateProxyService {
             config.put("port", proxy.getListenPort());
             String uri = PrivateProxyClientFormats.uri(type, proxy.getName(), host, proxy.getListenPort(), config);
             if (uri != null) config.put("uri", uri);
+            if ("tsubasa".equals(type)) {
+                config.put("yamabiko", PrivateProxyClientFormats.yamabikoConfig(proxy.getName(), host, proxy.getListenPort(), config));
+            }
             config.put("linkSkipsCertCheck", PrivateProxyClientFormats.uriSkipsCertificateCheck(type, config));
             Map<String, Object> clash = PrivateProxyClientFormats.clash(type, proxy.getName(), host, proxy.getListenPort(), config);
             if (clash != null) config.put("clash", PrivateProxySubscriptions.yaml(List.of(clash)).trim());
@@ -1534,17 +1585,24 @@ public class PrivateProxyService {
         boolean reset = Boolean.TRUE.equals(dto.getResetCredentials());
         String realityTarget = isRealityType(proxy.getProxyType()) && StringUtils.isNotBlank(dto.getRealityServerName())
                 ? camouflageInput(dto.getRealityServerName()) : null;
-        String handshakeTarget = "shadowtls".equals(proxy.getProxyType()) && StringUtils.isNotBlank(dto.getHandshakeServer())
+        boolean clearTsubasaCamouflage = "tsubasa".equals(proxy.getProxyType())
+                && dto.getHandshakeServer() != null
+                && "none".equalsIgnoreCase(dto.getHandshakeServer().trim());
+        String handshakeTarget = !clearTsubasaCamouflage
+                && ("shadowtls".equals(proxy.getProxyType()) || "tsubasa".equals(proxy.getProxyType()))
+                && StringUtils.isNotBlank(dto.getHandshakeServer())
                 ? camouflageInput(dto.getHandshakeServer()) : null;
         if (StringUtils.isNotBlank(dto.getRealityServerName()) && isRealityType(proxy.getProxyType()) && realityTarget == null
-                || StringUtils.isNotBlank(dto.getHandshakeServer()) && "shadowtls".equals(proxy.getProxyType()) && handshakeTarget == null) {
+                || !clearTsubasaCamouflage && StringUtils.isNotBlank(dto.getHandshakeServer())
+                && ("shadowtls".equals(proxy.getProxyType()) || "tsubasa".equals(proxy.getProxyType())) && handshakeTarget == null) {
             return R.err("伪装站域名格式不正确，不要包含协议或路径");
         }
         JSONObject storedConfig = storedClientConfig(proxy);
         if (realityTarget != null && realityTarget.equals(storedConfig.getString("serverName"))) realityTarget = null;
         if (handshakeTarget != null && handshakeTarget.equals(storedConfig.getString("handshakeServer"))) handshakeTarget = null;
+        if (clearTsubasaCamouflage && StringUtils.isBlank(storedConfig.getString("handshakeServer"))) clearTsubasaCamouflage = false;
         if ((newPort != null || newCidrs != null) && !manage) return R.err("该代理由管理员授权，端口和白名单请联系管理员调整");
-        if (newPort == null && newCidrs == null && !reset && realityTarget == null && handshakeTarget == null) {
+        if (newPort == null && newCidrs == null && !reset && realityTarget == null && handshakeTarget == null && !clearTsubasaCamouflage) {
             if (simpleChange) {
                 simple.set("updated_time", now);
                 proxyMapper.update(null, simple);
@@ -1555,6 +1613,9 @@ public class PrivateProxyService {
         if (!"active".equals(proxy.getState())) return R.err("只有运行中的代理可以修改端口、白名单、伪装站或重置密钥");
         Node node = nodeMapper.selectById(proxy.getNodeId());
         if (node == null || !WebSocketServer.isNodeOnline(node.getId())) return R.err("节点离线，无法修改代理");
+        if ("tsubasa".equals(proxy.getProxyType()) && !AgentVersionUtil.isAtLeast(node.getVersion(), MIN_TSUBASA_AGENT_VERSION)) {
+            return R.err("修改 Tsubasa 代理需要节点 Agent " + MIN_TSUBASA_AGENT_VERSION + " 或更高版本，请先升级该节点");
+        }
         if ((realityTarget != null || handshakeTarget != null)
                 && !AgentVersionUtil.isAtLeast(node.getVersion(), MIN_TARGET_PROBE_AGENT_VERSION)) {
             return R.err("更换伪装站需要节点 Agent " + MIN_TARGET_PROBE_AGENT_VERSION + " 或更高版本，请先升级该节点");
@@ -1574,7 +1635,9 @@ public class PrivateProxyService {
             }
         }
         if (handshakeTarget != null) {
-            R chosen = chooseCamouflage(node, handshakeTarget, DEFAULT_SHADOWTLS_SERVER);
+            R chosen = "tsubasa".equals(proxy.getProxyType())
+                    ? chooseCamouflage(node, handshakeTarget, DEFAULT_TSUBASA_QUIC_SERVER, TSUBASA_QUIC_CANDIDATES)
+                    : chooseCamouflage(node, handshakeTarget, DEFAULT_SHADOWTLS_SERVER);
             if (chosen.getCode() != 0) return chosen;
             handshakeTarget = (String) chosen.getData();
         }
@@ -1605,7 +1668,8 @@ public class PrivateProxyService {
         }
         Spec next = specOf(proxy);
         if (reset) withNewCredentials(proxy.getProxyType(), next);
-        if (handshakeTarget != null) next.handshakeServer = handshakeTarget;
+        if (clearTsubasaCamouflage) next.handshakeServer = null;
+        else if (handshakeTarget != null) next.handshakeServer = handshakeTarget;
         return reprovision(proxy, node, previous, next, newPort, newCidrs);
     }
 
@@ -1677,6 +1741,9 @@ public class PrivateProxyService {
         if (!"active".equals(proxy.getState())) return R.err("只有运行中的代理可以自检");
         Node node = nodeMapper.selectById(proxy.getNodeId());
         if (node == null || !WebSocketServer.isNodeOnline(node.getId())) return R.err("节点离线，无法自检");
+        if ("tsubasa".equals(proxy.getProxyType()) && !AgentVersionUtil.isAtLeast(node.getVersion(), MIN_TSUBASA_AGENT_VERSION)) {
+            return R.err("Tsubasa 自检需要节点 Agent " + MIN_TSUBASA_AGENT_VERSION + " 或更高版本，请先升级该节点");
+        }
         if (!AgentVersionUtil.isAtLeast(node.getVersion(), MIN_PROTOCOL_AGENT_VERSION)) {
             return R.err("自检需要节点 Agent " + MIN_PROTOCOL_AGENT_VERSION + " 或更高版本，请先升级该节点");
         }
@@ -1724,6 +1791,11 @@ public class PrivateProxyService {
         if ("vless_xhttp".equals(proxy.getProxyType())) {
             request.put("engine", "xray");
             request.put("outbounds", List.of(PrivateProxyClientFormats.xrayXhttpOutbound("proxy", host, proxy.getListenPort(), config)));
+            return request;
+        }
+        if ("tsubasa".equals(proxy.getProxyType())) {
+            request.put("engine", "yamabiko");
+            request.put("tsubasa", PrivateProxyClientFormats.yamabikoProbe(host, proxy.getListenPort(), config));
             return request;
         }
         PrivateProxyClientFormats.SingBoxClient client = PrivateProxyClientFormats.singBox(
@@ -1828,7 +1900,9 @@ public class PrivateProxyService {
             if (proxy == null || !"active".equals(proxy.getState())) return;
             Node node = nodeMapper.selectById(proxy.getNodeId());
             if (node == null || !WebSocketServer.isNodeOnline(node.getId())
-                    || !AgentVersionUtil.isAtLeast(node.getVersion(), MIN_PROTOCOL_AGENT_VERSION)) {
+                    || !AgentVersionUtil.isAtLeast(node.getVersion(), MIN_PROTOCOL_AGENT_VERSION)
+                    || ("tsubasa".equals(proxy.getProxyType())
+                    && !AgentVersionUtil.isAtLeast(node.getVersion(), MIN_TSUBASA_AGENT_VERSION))) {
                 return;
             }
             CheckResult result = runCheck(proxy, node);
@@ -1920,6 +1994,7 @@ public class PrivateProxyService {
         String kind = PrivateProxySubscriptions.detectFormat(format, userAgent);
         java.util.Set<String> names = new java.util.HashSet<>();
         List<String> uris = new java.util.ArrayList<>();
+        List<String> yamabiko = new java.util.ArrayList<>();
         List<Map<String, Object>> clash = new java.util.ArrayList<>();
         List<PrivateProxyClientFormats.SingBoxClient> singBox = new java.util.ArrayList<>();
         List<String> tags = new java.util.ArrayList<>();
@@ -1938,7 +2013,10 @@ public class PrivateProxyService {
             if (StringUtils.isBlank(host) || config == null) continue;
             String name = PrivateProxySubscriptions.uniqueName(proxy.getName(), names);
             String type = proxy.getProxyType();
-            if (!"wireguard".equals(type)) {
+            if ("tsubasa".equals(type)) {
+                String uri = PrivateProxyClientFormats.uri(type, name, host, proxy.getListenPort(), config);
+                if (uri != null) yamabiko.add(uri);
+            } else if (!"wireguard".equals(type)) {
                 String uri = PrivateProxyClientFormats.uri(type, name, host, proxy.getListenPort(), config);
                 if (uri != null) uris.add(uri);
             }
@@ -1966,6 +2044,8 @@ public class PrivateProxyService {
                 return new SubscriptionContent(PrivateProxySubscriptions.clashProfile(clash), "text/yaml", "CloudNest.yaml", info.toString(), title);
             case "singbox":
                 return new SubscriptionContent(PrivateProxySubscriptions.singBoxProfile(singBox, tags), "application/json", "CloudNest.json", info.toString(), title);
+            case "yamabiko":
+                return new SubscriptionContent(PrivateProxySubscriptions.yamabikoProfile(yamabiko), "text/plain", "CloudNest-yamabiko.txt", info.toString(), title);
             default:
                 return new SubscriptionContent(PrivateProxySubscriptions.base64(uris), "text/plain", "CloudNest.txt", info.toString(), title);
         }
@@ -2124,7 +2204,9 @@ public class PrivateProxyService {
                 proxy.setLinkSkipsCertCheck(PrivateProxyClientFormats.uriSkipsCertificateCheck(proxy.getProxyType(), config));
                 proxy.setTransport(config.getString("transport"));
                 if (isRealityType(proxy.getProxyType())) proxy.setCamouflage(config.getString("serverName"));
-                if ("shadowtls".equals(proxy.getProxyType())) proxy.setCamouflage(config.getString("handshakeServer"));
+                if ("shadowtls".equals(proxy.getProxyType()) || "tsubasa".equals(proxy.getProxyType())) {
+                    proxy.setCamouflage(config.getString("handshakeServer"));
+                }
             }
         } catch (Exception ignored) {
             // 解密失败时列表照常显示，连接信息接口会给出错误
@@ -2248,7 +2330,7 @@ public class PrivateProxyService {
     private boolean isAdmin() { return Objects.equals(JwtUtil.getRoleIdFromToken(), 0); }
 
     static final java.util.Set<String> ADVANCED_RUNTIME_TYPES = java.util.Set.of("trojan", "hysteria2", "tuic", "wireguard",
-            "anytls", "shadowsocks2022", "vmess", "vless", "shadowtls");
+            "tsubasa", "anytls", "shadowsocks2022", "vmess", "vless", "shadowtls");
 
     /** 由 Agent 的 sing-box 运行时承载的协议。 */
     private boolean isAdvancedRuntime(String proxyType) {
@@ -2265,7 +2347,8 @@ public class PrivateProxyService {
     }
 
     static boolean isUdpAdvancedRuntime(String proxyType) {
-        return "hysteria2".equals(proxyType) || "tuic".equals(proxyType) || "wireguard".equals(proxyType);
+        return "hysteria2".equals(proxyType) || "tuic".equals(proxyType)
+                || "wireguard".equals(proxyType) || "tsubasa".equals(proxyType);
     }
 
     private GostDto pauseRuntime(PrivateProxy proxy) {
@@ -2297,6 +2380,7 @@ public class PrivateProxyService {
             case "tuic": return "TUIC v5";
             case "shadowtls": return "ShadowTLS";
             case "wireguard": return "WireGuard";
+            case "tsubasa": return "Tsubasa";
             default: return proxyType;
         }
     }

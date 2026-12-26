@@ -38,6 +38,12 @@ const FORMATS = [
     hint: "sing-box 官方客户端（SFA / SFI / SFM），证书已固定",
     suffix: "&format=singbox",
   },
+  {
+    key: "yamabiko",
+    label: "Yamabiko (Tsubasa)",
+    hint: "Yamabiko 桌面与命令行客户端专用，自动包含全部运行中的 Tsubasa 隧道",
+    suffix: "&format=yamabiko",
+  },
 ];
 
 /** 订阅链接：客户端定时拉取，自动得到全部运行中的代理。 */
@@ -157,7 +163,8 @@ export default function ProxySubscriptionModal({
           <p className="text-xs leading-5 text-default-500">
             拿到订阅链接的人可以使用你的全部代理，请当作密码保管。怀疑泄露时点“重置链接”，旧链接立即失效。
             ShadowTLS 没有通用链接格式，只出现在 Clash 和 sing-box 订阅里；VLESS
-            + XHTTP 只出现在通用订阅里。
+            + XHTTP 只出现在通用订阅里；Tsubasa 抗丢包隧道只出现在 Yamabiko
+            订阅里。
           </p>
         </ModalBody>
         <ModalFooter>

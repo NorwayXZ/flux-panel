@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,17 +21,25 @@ import (
 
 const defaultProbeURL = "https://www.cloudflare.com/cdn-cgi/trace"
 
+type tsubasaProbeSpec struct {
+	Server          string `json:"server"`
+	Password        string `json:"password"`
+	TunAddr         string `json:"tunAddr,omitempty"`
+	HandshakeServer string `json:"handshakeServer,omitempty"`
+}
+
 // privateProxyProbeRequest describes a client for one of the node's own
 // proxies. The node runs that client for a moment and fetches a page through
 // it, which checks the whole path a real device would use: listener,
 // credentials, the runtime and where the traffic leaves.
 type privateProxyProbeRequest struct {
-	// "sing-box" (default) or "xray", the client used for the test.
+	// "sing-box" (default), "xray" or "yamabiko", the client used for the test.
 	Engine string `json:"engine,omitempty"`
 	// sing-box outbounds/endpoints, or xray outbounds. The one tagged
 	// "proxy" carries the test.
 	Outbounds []json.RawMessage `json:"outbounds"`
 	Endpoints []json.RawMessage `json:"endpoints,omitempty"`
+	Tsubasa   *tsubasaProbeSpec `json:"tsubasa,omitempty"`
 	URL       string            `json:"url,omitempty"`
 }
 
@@ -48,7 +58,11 @@ type probeRunner struct {
 }
 
 func (p *probeRunner) probe(request privateProxyProbeRequest) (privateProxyProbeResponse, error) {
-	if len(request.Outbounds) == 0 && len(request.Endpoints) == 0 {
+	if request.Engine == "yamabiko" {
+		if request.Tsubasa == nil || strings.TrimSpace(request.Tsubasa.Server) == "" || len(strings.TrimSpace(request.Tsubasa.Password)) < 8 {
+			return privateProxyProbeResponse{}, errors.New("probe needs valid Tsubasa credentials")
+		}
+	} else if len(request.Outbounds) == 0 && len(request.Endpoints) == 0 {
 		return privateProxyProbeResponse{}, errors.New("probe needs a client outbound")
 	}
 	target := strings.TrimSpace(request.URL)
@@ -69,8 +83,9 @@ func (p *probeRunner) probe(request privateProxyProbeRequest) (privateProxyProbe
 	if err != nil {
 		return privateProxyProbeResponse{}, err
 	}
-	var binary, directory string
-	var config map[string]interface{}
+	var binary, directory, path string
+	var cmdArgs, cmdEnv []string
+	waitTimeout := 5 * time.Second
 	switch request.Engine {
 	case "", "sing-box":
 		if p.singBox == nil {
@@ -80,7 +95,18 @@ func (p *probeRunner) probe(request privateProxyProbeRequest) (privateProxyProbe
 			return privateProxyProbeResponse{}, err
 		}
 		binary, directory = p.singBox.binary, p.singBox.directory
-		config = singBoxProbeConfig(port, request)
+		data, err := json.Marshal(singBoxProbeConfig(port, request))
+		if err != nil {
+			return privateProxyProbeResponse{}, err
+		}
+		if err := os.MkdirAll(directory, 0700); err != nil {
+			return privateProxyProbeResponse{}, err
+		}
+		path = filepath.Join(directory, "probe-"+randomRuntimeToken(6)+".json")
+		if err := writeRuntimeFile(path, data, 0600); err != nil {
+			return privateProxyProbeResponse{}, err
+		}
+		cmdArgs = []string{"run", "-c", path}
 	case "xray":
 		if p.xray == nil {
 			return privateProxyProbeResponse{}, errors.New("xray runtime is unavailable")
@@ -89,25 +115,50 @@ func (p *probeRunner) probe(request privateProxyProbeRequest) (privateProxyProbe
 			return privateProxyProbeResponse{}, err
 		}
 		binary, directory = p.xray.binary, p.xray.directory
-		config = xrayProbeConfig(port, request)
+		data, err := json.Marshal(xrayProbeConfig(port, request))
+		if err != nil {
+			return privateProxyProbeResponse{}, err
+		}
+		if err := os.MkdirAll(directory, 0700); err != nil {
+			return privateProxyProbeResponse{}, err
+		}
+		path = filepath.Join(directory, "probe-"+randomRuntimeToken(6)+".json")
+		if err := writeRuntimeFile(path, data, 0600); err != nil {
+			return privateProxyProbeResponse{}, err
+		}
+		cmdArgs = []string{"run", "-c", path}
+	case "yamabiko":
+		if p.singBox == nil {
+			return privateProxyProbeResponse{}, errors.New("yamabiko runtime is unavailable")
+		}
+		tomlData, err := yamabikoProbeTOML(port, *request.Tsubasa)
+		if err != nil {
+			return privateProxyProbeResponse{}, err
+		}
+		if err := p.singBox.ensureYamabikoBinary(); err != nil {
+			return privateProxyProbeResponse{}, err
+		}
+		binary, directory = p.singBox.yamabikoBinaryPath(), p.singBox.directory
+		if err := os.MkdirAll(directory, 0700); err != nil {
+			return privateProxyProbeResponse{}, err
+		}
+		path = filepath.Join(directory, "probe-"+randomRuntimeToken(6)+".toml")
+		if err := writeRuntimeFile(path, []byte(tomlData), 0600); err != nil {
+			return privateProxyProbeResponse{}, err
+		}
+		cmdArgs = []string{"-config", path}
+		cmdEnv = tsubasaCommandEnv(strings.TrimSpace(request.Tsubasa.Password))
+		waitTimeout = 10 * time.Second
 	default:
 		return privateProxyProbeResponse{}, errors.New("unsupported probe engine")
-	}
-	data, err := json.Marshal(config)
-	if err != nil {
-		return privateProxyProbeResponse{}, err
-	}
-	if err := os.MkdirAll(directory, 0700); err != nil {
-		return privateProxyProbeResponse{}, err
-	}
-	path := filepath.Join(directory, "probe-"+randomRuntimeToken(6)+".json")
-	if err := writeRuntimeFile(path, data, 0600); err != nil {
-		return privateProxyProbeResponse{}, err
 	}
 	defer os.Remove(path)
 
 	var output limitedBuffer
-	cmd := exec.Command(binary, "run", "-c", path)
+	cmd := exec.Command(binary, cmdArgs...)
+	if len(cmdEnv) > 0 {
+		cmd.Env = cmdEnv
+	}
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Start(); err != nil {
 		return privateProxyProbeResponse{}, fmt.Errorf("start test client: %w", err)
@@ -116,7 +167,7 @@ func (p *probeRunner) probe(request privateProxyProbeRequest) (privateProxyProbe
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	}()
-	if err := waitForTCP(port, 5*time.Second); err != nil {
+	if err := waitForTCP(port, waitTimeout); err != nil {
 		return privateProxyProbeResponse{}, probeError("test client did not start", output.String())
 	}
 
@@ -175,6 +226,44 @@ func xrayProbeConfig(port int, request privateProxyProbeRequest) map[string]inte
 		}},
 		"outbounds": request.Outbounds,
 	}
+}
+
+func yamabikoProbeTOML(port int, spec tsubasaProbeSpec) (string, error) {
+	server := strings.TrimSpace(spec.Server)
+	host, portPart, err := net.SplitHostPort(server)
+	if err != nil || strings.TrimSpace(host) == "" || strings.ContainsAny(server, "\"\\\r\n") {
+		return "", errors.New("invalid Tsubasa probe server")
+	}
+	if portNum, err := strconv.Atoi(portPart); err != nil || portNum < 1 || portNum > 65535 {
+		return "", errors.New("invalid Tsubasa probe port")
+	}
+	tunAddr := strings.TrimSpace(spec.TunAddr)
+	if tunAddr == "" {
+		tunAddr = "10.67.1.254/24"
+	}
+	if ip, _, err := net.ParseCIDR(tunAddr); err != nil || ip == nil || ip.To4() == nil {
+		return "", errors.New("invalid Tsubasa probe tunnel address")
+	}
+	handshakeServer := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(spec.HandshakeServer), "."))
+	if handshakeServer != "" && !serverNamePattern.MatchString(handshakeServer) {
+		return "", errors.New("invalid Tsubasa QUIC camouflage server")
+	}
+	var builder strings.Builder
+	fmt.Fprintf(&builder, "mode = \"proxy\"\n")
+	fmt.Fprintf(&builder, "server = %q\n", server)
+	fmt.Fprintf(&builder, "socks-listen = \"127.0.0.1:%d\"\n", port)
+	fmt.Fprintf(&builder, "tun-addr = %q\n", tunAddr)
+	if handshakeServer != "" {
+		fmt.Fprintf(&builder, "look = \"quic\"\n")
+		fmt.Fprintf(&builder, "look-name = %q\n", handshakeServer)
+	}
+	builder.WriteString("\n[fec]\nenabled = true\n\n[obfs]\n")
+	if handshakeServer != "" {
+		builder.WriteString("enabled = false\n")
+	} else {
+		builder.WriteString("enabled = true\nprefix = \"tls\"\n")
+	}
+	return builder.String(), nil
 }
 
 func simplifyProbeError(err error) string {

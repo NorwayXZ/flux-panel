@@ -26,7 +26,7 @@ class PrivateProxyClientFormatsTests {
         for (String padding : List.of(" ", "\r\n\t", "\u00a0", "\u3000", "\ufeff\u200b")) {
             String padded = padding + clean + padding;
             for (String type : List.of("socks5", "http", "mixed", "shadowsocks", "shadowsocks2022",
-                    "trojan", "hysteria2", "tuic", "anytls", "vmess", "vless", "vless_reality", "vless_xhttp", "wireguard")) {
+                    "trojan", "hysteria2", "tuic", "anytls", "vmess", "vless", "vless_reality", "vless_xhttp", "wireguard", "tsubasa")) {
                 assertEquals(PrivateProxyClientFormats.uri(type, "PQS", clean, 1080, c),
                         PrivateProxyClientFormats.uri(type, "PQS", padded, 1080, c), type);
             }
@@ -164,7 +164,36 @@ class PrivateProxyClientFormatsTests {
         assertEquals("clash", PrivateProxySubscriptions.detectFormat("clash", "sing-box 1.13"));
         assertEquals("singbox", PrivateProxySubscriptions.detectFormat(null, "SFA/1.13.0 (android)"));
         assertEquals("clash", PrivateProxySubscriptions.detectFormat("", "clash-verge/v2.0 mihomo/1.19"));
+        assertEquals("yamabiko", PrivateProxySubscriptions.detectFormat("yamabiko", "Mozilla/5.0"));
+        assertEquals("yamabiko", PrivateProxySubscriptions.detectFormat("tsubasa", "Mozilla/5.0"));
+        assertEquals("yamabiko", PrivateProxySubscriptions.detectFormat(null, "yamabiko/312.25"));
         assertEquals("base64", PrivateProxySubscriptions.detectFormat(null, "Shadowrocket/2070"));
+    }
+
+    @Test
+    void tsubasaUsesMutuallyExclusiveObfsOrQuicLookAndYamabikoFormats() {
+        JSONObject obfs = config("password", "secret-123456", "clientAddress", "10.67.5.0/24");
+        String obfsUri = PrivateProxyClientFormats.uri("tsubasa", "香港抗丢包", "203.0.113.10", 24443, obfs);
+        assertEquals("tsubasa://secret-123456@203.0.113.10:24443?ip=10.67.5.0%2F24&obfs=tls#%E9%A6%99%E6%B8%AF%E6%8A%97%E4%B8%A2%E5%8C%85", obfsUri);
+        assertFalse(obfsUri.contains("look="));
+        assertNull(PrivateProxyClientFormats.clash("tsubasa", "香港抗丢包", "203.0.113.10", 24443, obfs));
+        assertNull(PrivateProxyClientFormats.singBox("tsubasa", "香港抗丢包", "203.0.113.10", 24443, obfs));
+        assertFalse(PrivateProxyClientFormats.uriSkipsCertificateCheck("tsubasa", obfs));
+
+        JSONObject quic = config("password", "secret-123456", "clientAddress", "10.67.8.0/24", "handshakeServer", "www.cloudflare.com");
+        String quicUri = PrivateProxyClientFormats.uri("tsubasa", "QUIC隧道", "2001:db8::9", 443, quic);
+        assertEquals("tsubasa://secret-123456@[2001:db8::9]:443?ip=10.67.8.0%2F24&look=quic&sni=www.cloudflare.com#QUIC%E9%9A%A7%E9%81%93", quicUri);
+        assertFalse(quicUri.contains("obfs="));
+
+        String toml = PrivateProxyClientFormats.yamabikoConfig("QUIC隧道", "203.0.113.10", 443, quic);
+        assertTrue(toml.contains("nodes = [\"tsubasa://secret-123456@203.0.113.10:443?ip=10.67.8.0%2F24&look=quic&sni=www.cloudflare.com#QUIC%E9%9A%A7%E9%81%93\"]"));
+        assertTrue(toml.contains("tun-addr = \"10.67.8.2/24\""));
+
+        Map<String, Object> probe = PrivateProxyClientFormats.yamabikoProbe("127.0.0.1", 24443, quic);
+        assertEquals("127.0.0.1:24443", probe.get("server"));
+        assertEquals("10.67.8.254/24", probe.get("tunAddr"));
+        assertEquals("www.cloudflare.com", probe.get("handshakeServer"));
+        assertEquals(quicUri + "\n", PrivateProxySubscriptions.yamabikoProfile(List.of(quicUri)));
     }
 
     @Test

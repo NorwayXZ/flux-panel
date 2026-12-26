@@ -32,7 +32,7 @@ public class PrivateProxyUpdateDto {
     /** 更换 REALITY 伪装站；auto 表示在节点上测速后自动选择 */
     @Size(max = 253)
     private String realityServerName;
-    /** 更换 ShadowTLS 握手网站；auto 表示自动选择 */
+    /** 更换 ShadowTLS 握手网站或 Tsubasa QUIC 伪装网站；auto 表示自动选择；none 表示 Tsubasa 改回无特征混淆 */
     @Size(max = 253)
     private String handshakeServer;
 }

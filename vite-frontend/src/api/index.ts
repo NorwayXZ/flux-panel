@@ -533,7 +533,8 @@ export type PrivateProxyType =
   | "hysteria2"
   | "tuic"
   | "shadowtls"
-  | "wireguard";
+  | "wireguard"
+  | "tsubasa";
 
 export type PrivateProxyTransport = "tcp" | "ws" | "grpc" | "httpupgrade";
 
@@ -583,7 +584,7 @@ export interface PrivateProxyItem {
   routing?: PrivateProxyRouting;
   connectHost?: string;
   transport?: PrivateProxyTransport;
-  /** REALITY 伪装站或 ShadowTLS 握手网站 */
+  /** REALITY 伪装站、ShadowTLS 握手网站或 Tsubasa QUIC 伪装网站 */
   camouflage?: string;
   /** 分享链接无法固定证书、会跳过证书校验 */
   linkSkipsCertCheck?: boolean;
@@ -800,6 +801,8 @@ export interface PrivateProxyClientConfig {
   uri?: string;
   /** Clash（mihomo）的代理条目 */
   clash?: string;
+  /** Yamabiko 客户端的 yamabiko.toml 配置内容（Tsubasa 专用） */
+  yamabiko?: string;
   linkSkipsCertCheck?: boolean;
   certSha256?: string;
   publicKeySha256?: string;

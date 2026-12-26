@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-var version = "2.84.7"
+var version = "2.85.0"
 
 type configuration struct {
 	Addr      string `json:"addr"`

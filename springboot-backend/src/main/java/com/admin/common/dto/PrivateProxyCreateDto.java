@@ -15,7 +15,7 @@ public class PrivateProxyCreateDto {
     private String name;
     @NotNull
     private Long nodeId;
-    @NotBlank @Pattern(regexp = "socks5|http|mixed|shadowsocks|shadowsocks2022|vless_reality|vless_xhttp|vless|vmess|trojan|anytls|hysteria2|tuic|shadowtls|wireguard", message = "不支持的代理类型")
+    @NotBlank @Pattern(regexp = "socks5|http|mixed|shadowsocks|shadowsocks2022|vless_reality|vless_xhttp|vless|vmess|trojan|anytls|hysteria2|tuic|shadowtls|wireguard|tsubasa", message = "不支持的代理类型")
     private String proxyType;
     @Size(max = 128)
     private String bindIp;

@@ -12,10 +12,13 @@ import {
   ModalHeader,
 } from "@heroui/modal";
 import { Select, SelectItem } from "@heroui/select";
+import { Switch } from "@heroui/switch";
 import toast from "react-hot-toast";
 
 import { updatePrivateProxy } from "@/api";
-import CamouflagePicker from "@/components/camouflage-picker";
+import CamouflagePicker, {
+  AUTO_CAMOUFLAGE,
+} from "@/components/camouflage-picker";
 
 interface ProxyEditModalProps {
   target: PrivateProxyItem | null;
@@ -41,6 +44,7 @@ export default function ProxyEditModal({
   const [renewal, setRenewal] = useState<Renewal>("");
   const [reset, setReset] = useState(false);
   const [camouflage, setCamouflage] = useState("");
+  const [tsubasaQuic, setTsubasaQuic] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -52,6 +56,7 @@ export default function ProxyEditModal({
     setRenewal("");
     setReset(false);
     setCamouflage(target.camouflage || "");
+    setTsubasaQuic(Boolean(target.camouflage));
   }, [target]);
 
   if (!target) return null;
@@ -60,16 +65,25 @@ export default function ProxyEditModal({
     canManage &&
     !target.granted &&
     (target.state === "active" || target.state === "paused");
-  const supportsCidrs = target.proxyType !== "wireguard";
+  const supportsCidrs =
+    target.proxyType !== "wireguard" && target.proxyType !== "tsubasa";
   const portChanged = port.trim() !== String(target.listenPort);
   const cidrsChanged = cidrs.trim() !== (target.allowedCidrs || "");
   const hasCamouflage =
     target.proxyType === "vless_reality" ||
     target.proxyType === "vless_xhttp" ||
     target.proxyType === "shadowtls";
+  const tsubasaCamouflageValue = tsubasaQuic ? camouflage.trim() : "";
   const camouflageChanged =
-    hasCamouflage && camouflage.trim() !== (target.camouflage || "");
-  const rebuilds = reset || portChanged || cidrsChanged;
+    target.proxyType === "tsubasa"
+      ? tsubasaCamouflageValue !== (target.camouflage || "")
+      : hasCamouflage && camouflage.trim() !== (target.camouflage || "");
+  const rebuilds =
+    reset ||
+    portChanged ||
+    cidrsChanged ||
+    (camouflageChanged &&
+      (target.proxyType === "shadowtls" || target.proxyType === "tsubasa"));
 
   const save = async () => {
     const request: PrivateProxyUpdateRequest = { id: target.id };
@@ -89,10 +103,16 @@ export default function ProxyEditModal({
     else if (renewal) request.renewHours = Number(renewal);
     if (reset) request.resetCredentials = true;
     if (camouflageChanged) {
-      if (!camouflage.trim()) return toast.error("请填写伪装站域名");
-      if (target.proxyType === "shadowtls")
-        request.handshakeServer = camouflage.trim();
-      else request.realityServerName = camouflage.trim();
+      if (target.proxyType === "tsubasa") {
+        if (tsubasaQuic && !camouflage.trim())
+          return toast.error("请填写 QUIC 伪装网站域名");
+        request.handshakeServer = tsubasaQuic ? camouflage.trim() : "none";
+      } else {
+        if (!camouflage.trim()) return toast.error("请填写伪装站域名");
+        if (target.proxyType === "shadowtls")
+          request.handshakeServer = camouflage.trim();
+        else request.realityServerName = camouflage.trim();
+      }
     }
     if (Object.keys(request).length === 1) return onClose();
     if (
@@ -182,7 +202,30 @@ export default function ProxyEditModal({
               onChange={setCamouflage}
             />
           )}
-          {camouflageChanged && target.proxyType !== "shadowtls" && (
+          {canManage && target.proxyType === "tsubasa" && active && (
+            <div className="space-y-3">
+              <Switch
+                isSelected={tsubasaQuic}
+                onValueChange={(value) => {
+                  setTsubasaQuic(value);
+                  if (value && !camouflage) setCamouflage(AUTO_CAMOUFLAGE);
+                }}
+              >
+                伪装为 Chrome HTTP/3（QUIC）浏览器流量（关闭时使用无特征混淆）
+              </Switch>
+              {tsubasaQuic && (
+                <CamouflagePicker
+                  label="QUIC 伪装网站（需支持 HTTP/3）"
+                  nodeId={target.nodeId}
+                  value={camouflage}
+                  onChange={setCamouflage}
+                />
+              )}
+            </div>
+          )}
+          {camouflageChanged &&
+            target.proxyType !== "shadowtls" &&
+            target.proxyType !== "tsubasa" && (
             <p className="text-xs text-default-500">
               更换伪装站会保留原来的 UUID 和密钥，只是客户端里的 SNI
               要改成新网站；用订阅的更新一下即可。

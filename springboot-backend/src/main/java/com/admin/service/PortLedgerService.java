@@ -243,15 +243,13 @@ public class PortLedgerService {
                 .notIn("state", "deleted", "error")
                 .and(q -> q.ne("state", "expired").or().isNotNull("granted_by_user_id")))) {
             User owner = users.get(proxy.getUserId());
-            String protocol = switch (proxy.getProxyType()) {
-                case "http" -> "HTTP";
-                case "shadowsocks" -> "Shadowsocks";
-                case "vless_reality" -> "VLESS+REALITY";
-                default -> "SOCKS5";
-            };
-            String detail = protocol + " 私人代理";
+            String type = StringUtils.defaultString(proxy.getProxyType());
+            String detail = PrivateProxyService.protocolLabel(type) + " 私人代理";
+            String network = "shadowsocks".equals(type) || "shadowsocks2022".equals(type)
+                    ? "tcp_udp"
+                    : PrivateProxyService.isUdpAdvancedRuntime(type) ? "udp" : "tcp";
             add(entries, nodeEntry("private_proxy", "occupied", nodes.get(proxy.getNodeId()),
-                    proxy.getListenPort(), proxy.getListenPort(), "shadowsocks".equals(proxy.getProxyType()) ? "tcp_udp" : "tcp", proxy.getUserId(),
+                    proxy.getListenPort(), proxy.getListenPort(), network, proxy.getUserId(),
                     owner == null ? "未知用户" : owner.getUser(), proxy.getId(), proxy.getName(), detail,
                     proxy.getCreatedTime(), proxy.getExpiresAt()));
         }
