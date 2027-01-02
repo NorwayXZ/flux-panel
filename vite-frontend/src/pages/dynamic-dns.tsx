@@ -79,9 +79,10 @@ const ruleInitial = {
   zoneName: "",
   recordName: "",
   recordType: "A" as "A" | "AAAA",
-  ttl: "600",
-  checkIntervalSeconds: "60",
+  ttl: "60",
+  checkIntervalSeconds: "30",
   enabled: true,
+  syncNodeIp: true,
 };
 const providerInitial = {
   id: undefined as number | undefined,
@@ -181,6 +182,10 @@ export default function DynamicDnsPage() {
             ttl: String(rule.ttl),
             checkIntervalSeconds: String(rule.checkIntervalSeconds),
             enabled: Boolean(rule.enabled),
+            syncNodeIp:
+              (rule.sourceType || "node") === "node" &&
+              (rule.syncNodeIp == null ||
+                (Boolean(rule.syncNodeIp) && String(rule.syncNodeIp) !== "0")),
           }
         : ruleInitial,
     );
@@ -218,6 +223,7 @@ export default function DynamicDnsPage() {
       ttl: Number(ruleForm.ttl),
       checkIntervalSeconds: Number(ruleForm.checkIntervalSeconds),
       enabled: ruleForm.enabled,
+      syncNodeIp: ruleForm.sourceType === "node" ? ruleForm.syncNodeIp : false,
     });
 
     setBusy(null);
@@ -447,6 +453,17 @@ export default function DynamicDnsPage() {
                     chips={[
                       { text: rule.recordType, color: "primary" },
                       { text: providerLabel[rule.provider] },
+                      ...(!connector &&
+                      (rule.syncNodeIp == null ||
+                        (Boolean(rule.syncNodeIp) &&
+                          String(rule.syncNodeIp) !== "0"))
+                        ? [
+                            {
+                              text: "联动节点与容灾",
+                              color: "success" as const,
+                            },
+                          ]
+                        : []),
                     ]}
                     danger={failing}
                     facts={[
@@ -596,15 +613,19 @@ export default function DynamicDnsPage() {
                 isRequired
                 label="检测来源"
                 selectedKeys={[ruleForm.sourceType]}
-                onSelectionChange={(keys) =>
+                onSelectionChange={(keys) => {
+                  const nextSourceType = String(
+                    Array.from(keys)[0] || "node",
+                  ) as "node" | "connector";
+
                   setRuleForm({
                     ...ruleForm,
-                    sourceType: String(Array.from(keys)[0] || "node") as
-                      "node" | "connector",
+                    sourceType: nextSourceType,
                     nodeId: "",
                     connectorId: "",
-                  })
-                }
+                    syncNodeIp: nextSourceType === "node",
+                  });
+                }}
               >
                 <SelectItem key="node">服务器节点</SelectItem>
                 <SelectItem key="connector">家庭设备</SelectItem>
@@ -735,6 +756,22 @@ export default function DynamicDnsPage() {
                 }
               />
             </div>
+            {ruleForm.sourceType === "node" && (
+              <div className="space-y-1 rounded-xl border border-divider px-3 py-2.5">
+                <Switch
+                  isSelected={ruleForm.syncNodeIp}
+                  onValueChange={(value) =>
+                    setRuleForm({ ...ruleForm, syncNodeIp: value })
+                  }
+                >
+                  自动同步节点公网地址与入口容灾
+                </Switch>
+                <p className="text-xs leading-5 text-default-500">
+                  开启后，服务器换公网 IP 时由面板 Agent 直接更新该节点地址、关联隧道入口
+                  IP，并立即通知入口容灾验活归队。
+                </p>
+              </div>
+            )}
             <Switch
               isSelected={ruleForm.enabled}
               onValueChange={(value) =>

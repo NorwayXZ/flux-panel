@@ -126,6 +126,8 @@ const emptyForm = {
   recordId: "",
   recordType: "A" as "A" | "AAAA",
   ttl: "60",
+  probeSourceType: "panel" as "panel" | "node" | "connector",
+  probeSourceId: "",
   expiresAt: "",
   profile: "fast" as ProfileKey,
   probeIntervalMs: "2000",
@@ -378,6 +380,7 @@ const saveFieldLabels: Record<string, string> = {
   managedEntryNodeIds: "托管入口节点",
   managedTargetAddress: "固定落地目标",
   managedPublicPort: "公共端口",
+  probeSourceId: "连通性探测源",
   qualityProbeSourceId: "质量探测源",
   lockedMemberId: "锁定入口",
   schedules: "按时段优先线路",
@@ -745,11 +748,11 @@ const explainGroupStrategy = (group: CrossEntryGroup): StrategySummary => {
   activeRules.push(
     ruleLine(
       "基础连通性检测",
-      `${group.probeIntervalMs / 1000} 秒一次，连续 ${group.failureThreshold} 次失败才判定入口失效。`,
+      `从 ${probeSourceText(group.probeSourceType, group.probeSourceId)} 探测，${group.probeIntervalMs / 1000} 秒一次，连续 ${group.failureThreshold} 次失败才判定入口失效。`,
     ),
     ruleLine(
       "恢复确认",
-      `故障入口连续 ${group.recoveryThreshold} 次成功后恢复；没有稳定备用时可紧急使用观察中的入口。`,
+      `故障入口（或 DDNS 换新 IP 后）连续 ${group.recoveryThreshold} 次通过探测后恢复；没有稳定备用时可紧急使用观察中的入口。`,
     ),
   );
 
@@ -947,11 +950,11 @@ const explainFormStrategy = (form: FailoverForm): StrategySummary => {
   const activeRules: RuleLine[] = [
     ruleLine(
       "基础连通性检测",
-      `${Number(form.probeIntervalMs || 0) / 1000} 秒一次，连续 ${form.failureThreshold} 次失败才切换。`,
+      `从 ${probeSourceText(form.probeSourceType, form.probeSourceId)} 探测，${Number(form.probeIntervalMs || 0) / 1000} 秒一次，连续 ${form.failureThreshold} 次失败才切换。`,
     ),
     ruleLine(
       "恢复确认",
-      `故障入口连续 ${form.recoveryThreshold} 次成功后恢复；没有稳定备用时可紧急使用观察中的入口。`,
+      `故障入口（或 DDNS 换新 IP 后）连续 ${form.recoveryThreshold} 次通过探测后恢复；没有稳定备用时可紧急使用观察中的入口。`,
     ),
   ];
   const blockedRules: RuleLine[] = [];
@@ -1605,6 +1608,8 @@ export default function CrossEntryFailoverPage() {
       recordId: group.recordId,
       recordType: group.recordType,
       ttl: String(group.ttl),
+      probeSourceType: group.probeSourceType || "panel",
+      probeSourceId: group.probeSourceId ? String(group.probeSourceId) : "",
       expiresAt: beijingDateTimeInput(group.expiresAt),
       profile,
       probeIntervalMs: String(group.probeIntervalMs),
@@ -1879,6 +1884,11 @@ export default function CrossEntryFailoverPage() {
 
       return reportSaveError(selectionProblem, { [field]: selectionProblem });
     }
+    if (form.probeSourceType !== "panel" && !form.probeSourceId) {
+      return reportSaveError("请选择连通性探测源", {
+        probeSourceId: "请选择连通性探测源",
+      });
+    }
     if (
       form.routingMode === "failover" &&
       (form.qualityEnabled || form.tcpLatencySelectionEnabled) &&
@@ -1922,6 +1932,11 @@ export default function CrossEntryFailoverPage() {
       ...form,
       dnsZoneId: Number(form.dnsZoneId),
       ttl: Number(form.ttl),
+      probeSourceType: form.probeSourceType,
+      probeSourceId:
+        form.probeSourceType === "panel"
+          ? undefined
+          : Number(form.probeSourceId),
       expiresAt: form.expiresAt ? beijingTimestamp(form.expiresAt) : null,
       probeIntervalMs: Number(form.probeIntervalMs),
       connectTimeoutMs: Number(form.connectTimeoutMs),
@@ -2951,6 +2966,20 @@ export default function CrossEntryFailoverPage() {
                                   {activeActive ? "DNS 锚点" : "当前承载"}
                                 </Chip>
                               )}
+                              {member.ddnsRecordName && (
+                                <Chip
+                                  color={
+                                    truthy(member.ddnsSyncNodeIp ?? true)
+                                      ? "success"
+                                      : "default"
+                                  }
+                                  size="sm"
+                                  title={`已绑定动态解析 ${member.ddnsRecordName}${truthy(member.ddnsSyncNodeIp ?? true) ? "（换 IP 自动同步归队）" : ""}`}
+                                  variant="flat"
+                                >
+                                  DDNS · {member.ddnsRecordName}
+                                </Chip>
+                              )}
                               <Switch
                                 aria-label={`${member.nodeName}${memberEnabled ? "停用" : "启用"}入口线路`}
                                 isDisabled={
@@ -3024,6 +3053,14 @@ export default function CrossEntryFailoverPage() {
                               <p className="mt-1 truncate text-xs text-secondary">
                                 恢复观察至{" "}
                                 {timeText(member.qualityRecoveryObserveUntil)}
+                              </p>
+                            )}
+                            {member.addressRefreshError && (
+                              <p
+                                className="mt-1 truncate text-xs text-warning"
+                                title={member.addressRefreshError}
+                              >
+                                {member.addressRefreshError}
                               </p>
                             )}
                           </div>
@@ -3620,6 +3657,9 @@ export default function CrossEntryFailoverPage() {
                       const node = nodeOptions.find(
                         (item) => String(item.id) === id,
                       );
+                      const probeNode = probeSources.nodes.find(
+                        (item) => String(item.id) === id,
+                      );
 
                       return (
                         <div
@@ -3702,10 +3742,21 @@ export default function CrossEntryFailoverPage() {
                             </Button>
                           </div>
                           {node && (
-                            <span className="col-start-2 text-xs text-default-400">
-                              {node.version
-                                ? `Agent ${node.version}`
-                                : "Agent 版本未知"}
+                            <span className="col-start-2 flex flex-wrap items-center gap-2 text-xs text-default-400">
+                              <span>
+                                {node.version
+                                  ? `Agent ${node.version}`
+                                  : "Agent 版本未知"}
+                              </span>
+                              {probeNode?.ddnsRecordName ? (
+                                <span className="text-success">
+                                  · DDNS 自动换 IP：{probeNode.ddnsRecordName}
+                                </span>
+                              ) : (
+                                <span>
+                                  · 未绑定节点 DDNS（会自动换 IP 的机器可先在动态解析绑定）
+                                </span>
+                              )}
                             </span>
                           )}
                         </div>
@@ -4114,6 +4165,92 @@ export default function CrossEntryFailoverPage() {
                     setForm({ ...form, profile: "custom", cooldownSeconds })
                   }
                 />
+              </div>
+              <div className="mt-4 grid gap-4 border-t border-divider pt-4 lg:grid-cols-[260px_minmax(0,1fr)] lg:items-start">
+                <div className="space-y-1">
+                  <p className="text-sm font-medium">连通性探测源（国内判墙视角）</p>
+                  <p className="text-xs leading-5 text-default-500">
+                    海外/香港入口防国内被墙时，建议选国内节点或家庭
+                    Connector：被墙可立即切走，换新 IP
+                    后也会先从国内验活再归队；探测源自身离线时自动暂停切换，绝不误切。
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                    <Select
+                      label="连通性探测源"
+                      selectedKeys={[form.probeSourceType]}
+                      onSelectionChange={(keys) =>
+                        setForm({
+                          ...form,
+                          probeSourceType: String(
+                            Array.from(keys)[0] || "panel",
+                          ) as "panel" | "node" | "connector",
+                          probeSourceId: "",
+                        })
+                      }
+                    >
+                      <SelectItem key="panel">面板服务器</SelectItem>
+                      <SelectItem key="node">指定 Agent 节点</SelectItem>
+                      <SelectItem key="connector">指定 Connector</SelectItem>
+                    </Select>
+                    {form.probeSourceType === "node" && (
+                      <Select
+                        label="探测 Agent 节点"
+                        placeholder={`Agent ≥ ${probeSources.minimumRemoteVersion}`}
+                        selectedKeys={
+                          form.probeSourceId ? [form.probeSourceId] : []
+                        }
+                        onSelectionChange={(keys) =>
+                          setForm({
+                            ...form,
+                            probeSourceId: String(Array.from(keys)[0] || ""),
+                          })
+                        }
+                      >
+                        {probeSources.nodes.map((source) => (
+                          <SelectItem
+                            key={String(source.id)}
+                            textValue={`${source.name} ${source.address || ""}`}
+                          >
+                            {source.name} · {source.address || "无地址"} ·{" "}
+                            {source.version || "-"}
+                          </SelectItem>
+                        ))}
+                      </Select>
+                    )}
+                    {form.probeSourceType === "connector" && (
+                      <Select
+                        label="探测 Connector"
+                        placeholder={`Connector ≥ ${probeSources.minimumRemoteVersion}`}
+                        selectedKeys={
+                          form.probeSourceId ? [form.probeSourceId] : []
+                        }
+                        onSelectionChange={(keys) =>
+                          setForm({
+                            ...form,
+                            probeSourceId: String(Array.from(keys)[0] || ""),
+                          })
+                        }
+                      >
+                        {probeSources.connectors.map((source) => (
+                          <SelectItem
+                            key={String(source.id)}
+                            textValue={`${source.name} ${source.platform || ""}`}
+                          >
+                            {source.name} · {source.platform || "-"} ·{" "}
+                            {source.version || "-"}
+                          </SelectItem>
+                        ))}
+                      </Select>
+                    )}
+                  </div>
+                  {saveFieldError("probeSourceId") && (
+                    <p className="text-xs text-danger">
+                      {saveFieldError("probeSourceId")}
+                    </p>
+                  )}
+                </div>
               </div>
               <div className="mt-4 grid gap-4 border-t border-divider pt-4 lg:grid-cols-[260px_minmax(0,1fr)] lg:items-start">
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1">

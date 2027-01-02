@@ -37,6 +37,14 @@ class WebSocketServerTests {
     }
 
     @Test
+    void sameMachineIdentityCanReconnectAfterPublicIpSwapEvenWhenStaleSessionMatchedExpectedIp() {
+        WebSocketSession staleOldIp = session("stale", "203.0.113.10", "machine-a", "203.0.113.10");
+        WebSocketSession swappedNewIp = session("swapped", "198.51.100.20", "machine-a", "203.0.113.10");
+
+        assertEquals(false, WebSocketServer.isConflictingIdentity(staleOldIp, swappedNewIp));
+    }
+
+    @Test
     void rejectsSimultaneousConnectionFromDifferentMachineIdentity() {
         WebSocketSession active = session("active", "203.0.113.10", "machine-a");
         WebSocketSession candidate = session("candidate", "198.51.100.20", "machine-b");

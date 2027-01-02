@@ -12,6 +12,7 @@ import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -26,6 +27,8 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
 
+import javax.annotation.PreDestroy;
+import javax.annotation.Resource;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.net.Inet4Address;
@@ -48,6 +51,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 @Service
 public class DynamicDnsService {
@@ -60,6 +66,16 @@ public class DynamicDnsService {
     private final JdbcTemplate jdbcTemplate;
     private final RestTemplate restTemplate;
     private final TelegramNotificationService telegramNotificationService;
+    private final ConcurrentHashMap<Long, Object> ruleLocks = new ConcurrentHashMap<>();
+    private final ExecutorService asyncSyncExecutor = Executors.newFixedThreadPool(2, runnable -> {
+        Thread thread = new Thread(runnable, "dynamic-dns-node-sync");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    @Lazy
+    @Resource
+    private CrossEntryFailoverService crossEntryFailoverService;
 
     @Value("${jwt-secret}")
     private String encryptionSecret;
@@ -71,12 +87,21 @@ public class DynamicDnsService {
         this.telegramNotificationService = telegramNotificationService;
     }
 
+    void setCrossEntryFailoverService(CrossEntryFailoverService crossEntryFailoverService) {
+        this.crossEntryFailoverService = crossEntryFailoverService;
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        asyncSyncExecutor.shutdownNow();
+    }
+
     public R overview() {
         List<Map<String, Object>> rules = jdbcTemplate.queryForList(
                 "SELECT r.id,r.name,COALESCE(r.source_type,'node') AS sourceType,r.node_id AS nodeId,r.connector_id AS connectorId,"
                         + "r.provider_source AS providerSource,r.provider_ref_id AS providerRefId,"
                         + "r.provider,r.zone_ref_id AS zoneRefId,r.zone_name AS zoneName,r.record_name AS recordName,r.record_type AS recordType,"
-                        + "r.ttl,r.check_interval_seconds AS checkIntervalSeconds,r.enabled,r.last_detected_ip AS lastDetectedIp,"
+                        + "r.ttl,r.check_interval_seconds AS checkIntervalSeconds,r.enabled,COALESCE(r.sync_node_ip,1) AS syncNodeIp,r.last_detected_ip AS lastDetectedIp,"
                         + "r.last_applied_ip AS lastAppliedIp,r.last_status AS lastStatus,r.last_error AS lastError,"
                         + "r.last_checked_at AS lastCheckedAt,r.last_updated_at AS lastUpdatedAt,n.name AS nodeName,n.version AS nodeVersion,"
                         + "n.status AS nodeStatus,c.name AS connectorName,c.version AS connectorVersion,c.status AS connectorStatus,"
@@ -282,24 +307,29 @@ public class DynamicDnsService {
         int ttl = Math.max(60, Math.min(86400, dto.getTtl() == null ? 600 : dto.getTtl()));
         int interval = Math.max(30, Math.min(86400, dto.getCheckIntervalSeconds() == null ? 60 : dto.getCheckIntervalSeconds()));
         String name = StringUtils.defaultIfBlank(dto.getName(), record).trim();
+        boolean enabled = !Boolean.FALSE.equals(dto.getEnabled());
+        boolean syncNodeIp = "node".equals(sourceType) && !Boolean.FALSE.equals(dto.getSyncNodeIp());
         long now = System.currentTimeMillis();
         try {
             if (dto.getId() == null) {
                 jdbcTemplate.update("INSERT INTO dynamic_dns_rule (name,source_type,node_id,connector_id,provider_source,provider_ref_id,provider,zone_ref_id,zone_name,record_name,"
-                                + "record_type,ttl,check_interval_seconds,enabled,last_status,created_time,updated_time) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending',?,?)",
+                                + "record_type,ttl,check_interval_seconds,enabled,sync_node_ip,last_status,created_time,updated_time) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending',?,?)",
                         name, sourceType, "node".equals(sourceType) ? dto.getNodeId() : null,
                         "connector".equals(sourceType) ? dto.getConnectorId() : null,
                         source, dto.getProviderRefId(), access.provider, dto.getZoneRefId(), zone, record,
-                        type, ttl, interval, !Boolean.FALSE.equals(dto.getEnabled()), now, now);
+                        type, ttl, interval, enabled, syncNodeIp, now, now);
             } else {
                 int updated = jdbcTemplate.update("UPDATE dynamic_dns_rule SET name=?,source_type=?,node_id=?,connector_id=?,provider_source=?,provider_ref_id=?,provider=?,zone_ref_id=?,"
-                                + "zone_name=?,record_name=?,record_type=?,ttl=?,check_interval_seconds=?,enabled=?,last_detected_ip=NULL,last_applied_ip=NULL,"
+                                + "zone_name=?,record_name=?,record_type=?,ttl=?,check_interval_seconds=?,enabled=?,sync_node_ip=?,last_detected_ip=NULL,last_applied_ip=NULL,"
                                 + "provider_record_id=NULL,last_status='pending',last_error=NULL,last_checked_at=NULL,last_updated_at=NULL,updated_time=? WHERE id=?",
                         name, sourceType, "node".equals(sourceType) ? dto.getNodeId() : null,
                         "connector".equals(sourceType) ? dto.getConnectorId() : null,
                         source, dto.getProviderRefId(), access.provider, dto.getZoneRefId(), zone, record,
-                        type, ttl, interval, !Boolean.FALSE.equals(dto.getEnabled()), now, dto.getId());
+                        type, ttl, interval, enabled, syncNodeIp, now, dto.getId());
                 if (updated == 0) return R.err("动态 DNS 规则不存在");
+            }
+            if (enabled && "node".equals(sourceType) && dto.getNodeId() != null && WebSocketServer.isNodeOnline(dto.getNodeId())) {
+                triggerNodeSyncAsync(dto.getNodeId());
             }
             return R.ok();
         } catch (Exception e) {
@@ -340,49 +370,155 @@ public class DynamicDnsService {
         }
     }
 
-    private void process(Map<String, Object> rule, boolean manual) {
-        long id = number(rule.get("id"));
-        String previousStatus = Objects.toString(rule.get("last_status"), "pending");
-        String oldIp = Objects.toString(rule.get("last_applied_ip"), null);
+    @Scheduled(initialDelay = 20_000L, fixedDelay = 15_000L)
+    public void pollUnhealthyFailoverNodes() {
         long now = System.currentTimeMillis();
-        String missing = missingSource(rule);
-        if (missing != null) {
-            // A deleted source can never come back online; pause instead of alerting forever.
-            jdbcTemplate.update("UPDATE dynamic_dns_rule SET enabled=0,last_status='error',last_error=?,last_checked_at=?,updated_time=? WHERE id=?",
-                    missing, now, now, id);
-            if (manual) addHistory(id, oldIp, null, "failed", missing, now);
-            throw new IllegalStateException(missing);
-        }
+        List<Map<String, Object>> rules;
         try {
-            String type = Objects.toString(rule.get("record_type"));
-            String ip = queryPublicIp(rule, type);
-            validateIp(type, ip);
-            jdbcTemplate.update("UPDATE dynamic_dns_rule SET last_detected_ip=?,last_checked_at=?,updated_time=? WHERE id=?", ip, now, now, id);
-            if (ip.equals(oldIp)) {
-                jdbcTemplate.update("UPDATE dynamic_dns_rule SET last_status='success',last_error=NULL WHERE id=?", id);
-                if (manual) addHistory(id, oldIp, ip, "unchanged", null, now);
-                if ("error".equals(previousStatus)) telegramNotificationService.notifyDynamicDnsRecovery(id, Objects.toString(rule.get("name")), ip);
-                return;
-            }
-            ProviderAccess access = loadProvider(Objects.toString(rule.get("provider_source")),
-                    number(rule.get("provider_ref_id")), nullableLong(rule.get("zone_ref_id")), Objects.toString(rule.get("provider")));
-            String providerRecordId = updateProvider(access, Objects.toString(rule.get("zone_name")),
-                    Objects.toString(rule.get("record_name")), type, ip, ((Number) rule.get("ttl")).intValue(),
-                    Objects.toString(rule.get("provider_record_id"), null));
-            jdbcTemplate.update("UPDATE dynamic_dns_rule SET last_applied_ip=?,provider_record_id=?,last_status='success',last_error=NULL,last_updated_at=?,updated_time=? WHERE id=?",
-                    ip, providerRecordId, now, now, id);
-            addHistory(id, oldIp, ip, "updated", null, now);
-            if ("error".equals(previousStatus)) telegramNotificationService.notifyDynamicDnsRecovery(id, Objects.toString(rule.get("name")), ip);
-        } catch (Exception e) {
-            String message = StringUtils.abbreviate(StringUtils.defaultIfBlank(e.getMessage(), "动态 DNS 更新失败"), 500);
-            jdbcTemplate.update("UPDATE dynamic_dns_rule SET last_status='error',last_error=?,last_checked_at=?,updated_time=? WHERE id=?",
-                    message, now, now, id);
-            if (!"error".equals(previousStatus) || manual) addHistory(id, oldIp, null, "failed", message, now);
-            if (!"error".equals(previousStatus)) {
-                telegramNotificationService.notifyDynamicDnsFailure(id, Objects.toString(rule.get("name")), message);
-            }
-            throw new IllegalStateException(message);
+            rules = jdbcTemplate.queryForList(
+                    "SELECT r.* FROM dynamic_dns_rule r WHERE r.enabled=1 AND COALESCE(r.source_type,'node')='node' "
+                            + "AND COALESCE(r.sync_node_ip,1)=1 AND r.node_id IS NOT NULL "
+                            + "AND (r.last_checked_at IS NULL OR r.last_checked_at + 12000 <= ?) "
+                            + "AND EXISTS (SELECT 1 FROM cross_entry_failover_member m "
+                            + "JOIN cross_entry_failover_group g ON g.id=m.group_id "
+                            + "WHERE g.enabled=1 AND m.enabled=1 AND m.entry_node_id=r.node_id "
+                            + "AND (m.status IN ('unhealthy','recovering') OR (m.address_refresh_error IS NOT NULL AND m.address_refresh_error<>''))) "
+                            + "ORDER BY r.last_checked_at LIMIT 20",
+                    now);
+        } catch (RuntimeException e) {
+            return;
         }
+        for (Map<String, Object> rule : rules) {
+            try { process(rule, false); } catch (RuntimeException ignored) { }
+        }
+    }
+
+    public void triggerNodeSyncAsync(Long nodeId) {
+        if (nodeId == null || nodeId <= 0) return;
+        long triggeredAt = System.currentTimeMillis();
+        try {
+            asyncSyncExecutor.execute(() -> syncRulesForNode(nodeId, triggeredAt));
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    void syncRulesForNode(long nodeId, long triggeredAt) {
+        List<Map<String, Object>> rules;
+        try {
+            rules = jdbcTemplate.queryForList(
+                    "SELECT * FROM dynamic_dns_rule WHERE enabled=1 AND COALESCE(source_type,'node')='node' AND node_id=?",
+                    nodeId);
+        } catch (RuntimeException e) {
+            return;
+        }
+        for (Map<String, Object> rule : rules) {
+            Long lastChecked = nullableLong(rule.get("last_checked_at"));
+            if (lastChecked != null && lastChecked >= triggeredAt) continue;
+            try { process(rule, false); } catch (RuntimeException ignored) { }
+        }
+    }
+
+    void process(Map<String, Object> initialRule, boolean manual) {
+        long id = number(initialRule.get("id"));
+        synchronized (ruleLocks.computeIfAbsent(id, ignored -> new Object())) {
+            List<Map<String, Object>> freshRows = jdbcTemplate.queryForList("SELECT * FROM dynamic_dns_rule WHERE id=?", id);
+            Map<String, Object> rule = (freshRows == null || freshRows.isEmpty()) ? initialRule : freshRows.get(0);
+            if (!manual && rule.containsKey("enabled") && !truth(rule.get("enabled"))) return;
+            String previousStatus = Objects.toString(rule.get("last_status"), "pending");
+            String oldIp = Objects.toString(rule.get("last_applied_ip"), null);
+            long now = System.currentTimeMillis();
+            String missing = missingSource(rule);
+            if (missing != null) {
+                // A deleted source can never come back online; pause instead of alerting forever.
+                jdbcTemplate.update("UPDATE dynamic_dns_rule SET enabled=0,last_status='error',last_error=?,last_checked_at=?,updated_time=? WHERE id=?",
+                        missing, now, now, id);
+                if (manual) addHistory(id, oldIp, null, "failed", missing, now);
+                throw new IllegalStateException(missing);
+            }
+            try {
+                String type = Objects.toString(rule.get("record_type"));
+                String ip = queryPublicIp(rule, type);
+                validateIp(type, ip);
+                jdbcTemplate.update("UPDATE dynamic_dns_rule SET last_detected_ip=?,last_checked_at=?,updated_time=? WHERE id=?", ip, now, now, id);
+                syncDetectedNodeIp(rule, type, ip, now);
+                if (ip.equals(oldIp)) {
+                    syncAppliedNodeDomain(rule, type, now);
+                    jdbcTemplate.update("UPDATE dynamic_dns_rule SET last_status='success',last_error=NULL WHERE id=?", id);
+                    if (manual) addHistory(id, oldIp, ip, "unchanged", null, now);
+                    if ("error".equals(previousStatus)) telegramNotificationService.notifyDynamicDnsRecovery(id, Objects.toString(rule.get("name")), ip);
+                    return;
+                }
+                ProviderAccess access = loadProvider(Objects.toString(rule.get("provider_source")),
+                        number(rule.get("provider_ref_id")), nullableLong(rule.get("zone_ref_id")), Objects.toString(rule.get("provider")));
+                String providerRecordId = updateProvider(access, Objects.toString(rule.get("zone_name")),
+                        Objects.toString(rule.get("record_name")), type, ip, ((Number) rule.get("ttl")).intValue(),
+                        Objects.toString(rule.get("provider_record_id"), null));
+                jdbcTemplate.update("UPDATE dynamic_dns_rule SET last_applied_ip=?,provider_record_id=?,last_status='success',last_error=NULL,last_updated_at=?,updated_time=? WHERE id=?",
+                        ip, providerRecordId, now, now, id);
+                syncAppliedNodeDomain(rule, type, now);
+                addHistory(id, oldIp, ip, "updated", null, now);
+                if ("error".equals(previousStatus)) telegramNotificationService.notifyDynamicDnsRecovery(id, Objects.toString(rule.get("name")), ip);
+            } catch (Exception e) {
+                String message = StringUtils.abbreviate(StringUtils.defaultIfBlank(e.getMessage(), "动态 DNS 更新失败"), 500);
+                jdbcTemplate.update("UPDATE dynamic_dns_rule SET last_status='error',last_error=?,last_checked_at=?,updated_time=? WHERE id=?",
+                        message, now, now, id);
+                if (!"error".equals(previousStatus) || manual) addHistory(id, oldIp, null, "failed", message, now);
+                if (!"error".equals(previousStatus)) {
+                    telegramNotificationService.notifyDynamicDnsFailure(id, Objects.toString(rule.get("name")), message);
+                }
+                throw new IllegalStateException(message);
+            }
+        }
+    }
+
+    private boolean syncNodeIpEnabled(Map<String, Object> rule) {
+        if (!"node".equals(normalizeSourceType(Objects.toString(rule.get("source_type"), "node")))) return false;
+        Object raw = rule.get("sync_node_ip");
+        return raw == null || truth(raw);
+    }
+
+    void syncDetectedNodeIp(Map<String, Object> rule, String type, String ip, long now) {
+        if (!syncNodeIpEnabled(rule)) return;
+        long nodeId = number(rule.get("node_id"));
+        if (nodeId <= 0 || StringUtils.isBlank(ip)) return;
+        String normalizedType = StringUtils.defaultIfBlank(type, "A").toUpperCase(Locale.ROOT);
+        if ("A".equals(normalizedType)) {
+            jdbcTemplate.update("UPDATE node SET ip=?,updated_time=? WHERE id=? AND (ip IS NULL OR ip<>?)",
+                    ip, now, nodeId, ip);
+            jdbcTemplate.update("UPDATE tunnel SET in_ip=?,updated_time=? WHERE in_node_id=? AND (in_ip IS NULL OR in_ip<>?)",
+                    ip, now, nodeId, ip);
+            jdbcTemplate.update("UPDATE server_asset SET ipv4=?,updated_time=? WHERE node_id=? AND (ipv4 IS NULL OR ipv4<>?)",
+                    ip, now, nodeId, ip);
+        } else if ("AAAA".equals(normalizedType)) {
+            jdbcTemplate.update("UPDATE server_asset SET ipv6=?,updated_time=? WHERE node_id=? AND (ipv6 IS NULL OR ipv6<>?)",
+                    ip, now, nodeId, ip);
+        }
+        if (crossEntryFailoverService != null) {
+            try {
+                crossEntryFailoverService.notifyNodePublicIp(nodeId,
+                        StringUtils.trimToEmpty(Objects.toString(rule.get("record_name"), "")), normalizedType, ip);
+            } catch (RuntimeException ignored) {
+            }
+        }
+    }
+
+    void syncAppliedNodeDomain(Map<String, Object> rule, String type, long now) {
+        if (!syncNodeIpEnabled(rule)) return;
+        long nodeId = number(rule.get("node_id"));
+        String recordName = StringUtils.trimToEmpty(Objects.toString(rule.get("record_name"), "")).toLowerCase(Locale.ROOT);
+        if (nodeId <= 0 || !validDomain(recordName)) return;
+        String normalizedType = StringUtils.defaultIfBlank(type, "A").toUpperCase(Locale.ROOT);
+        if ("AAAA".equals(normalizedType)) {
+            Integer activeIpv4Rules = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM dynamic_dns_rule WHERE enabled=1 AND COALESCE(source_type,'node')='node' "
+                            + "AND COALESCE(sync_node_ip,1)=1 AND node_id=? AND UPPER(record_type)='A'",
+                    Integer.class, nodeId);
+            if (activeIpv4Rules != null && activeIpv4Rules > 0) return;
+        }
+        jdbcTemplate.update("UPDATE node SET server_ip=?,updated_time=? WHERE id=? AND (server_ip IS NULL OR server_ip<>?)",
+                recordName, now, nodeId, recordName);
+        jdbcTemplate.update("UPDATE tunnel SET out_ip=?,updated_time=? WHERE out_node_id=? AND (out_ip IS NULL OR out_ip<>?)",
+                recordName, now, nodeId, recordName);
     }
 
     String missingSource(Map<String, Object> rule) {

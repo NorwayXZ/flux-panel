@@ -272,6 +272,7 @@ export interface DynamicDnsRule {
   ttl: number;
   checkIntervalSeconds: number;
   enabled: boolean;
+  syncNodeIp?: boolean | number;
   lastDetectedIp?: string;
   lastAppliedIp?: string;
   lastStatus: "pending" | "success" | "error";
@@ -305,11 +306,25 @@ export const deleteDynamicDnsProvider = (id: number) =>
     "/dynamic-dns/overview",
   ]);
 export const saveDynamicDnsRule = (data: any) =>
-  Network.mutate("/dynamic-dns/rule/save", data, ["/dynamic-dns/overview"]);
+  Network.mutate("/dynamic-dns/rule/save", data, [
+    "/dynamic-dns/overview",
+    "/cross-entry-failover/list",
+    "/cross-entry-failover/probe-sources",
+    "/node/list",
+  ]);
 export const deleteDynamicDnsRule = (id: number) =>
-  Network.mutate("/dynamic-dns/rule/delete", { id }, ["/dynamic-dns/overview"]);
+  Network.mutate("/dynamic-dns/rule/delete", { id }, [
+    "/dynamic-dns/overview",
+    "/cross-entry-failover/list",
+    "/cross-entry-failover/probe-sources",
+  ]);
 export const runDynamicDnsRule = (id: number) =>
-  Network.mutate("/dynamic-dns/rule/run", { id }, ["/dynamic-dns/overview"]);
+  Network.mutate("/dynamic-dns/rule/run", { id }, [
+    "/dynamic-dns/overview",
+    "/cross-entry-failover/list",
+    "/cross-entry-failover/probe-sources",
+    "/node/list",
+  ]);
 export interface TerminalTicket {
   ticket: string;
   expiresAt: number;
@@ -2265,6 +2280,13 @@ export interface CrossEntryMember {
   entryHost: string;
   entryAddress: string;
   addressRefreshError?: string | null;
+  ddnsRuleId?: number;
+  ddnsRecordName?: string;
+  ddnsRecordType?: string;
+  ddnsSyncNodeIp?: boolean | number;
+  ddnsLastDetectedIp?: string;
+  ddnsLastAppliedIp?: string;
+  ddnsLastStatus?: string;
   entryPort: number;
   forwardName: string;
   nodeName: string;
@@ -2350,6 +2372,8 @@ export interface CrossEntryGroup {
   recordId: string;
   recordType: "A" | "AAAA";
   ttl: number;
+  probeSourceType?: "panel" | "node" | "connector";
+  probeSourceId?: number;
   expiresAt?: number;
   probeIntervalMs: number;
   connectTimeoutMs: number;
@@ -2470,11 +2494,20 @@ export interface CrossEntryProbeSource {
   id: number;
   name: string;
   address?: string;
+  ip?: string;
+  serverIp?: string;
   status?: number;
   version?: string;
   platform?: string;
   remoteIp?: string;
   lastSeen?: number;
+  ddnsRuleId?: number;
+  ddnsRecordName?: string;
+  ddnsRecordType?: string;
+  ddnsSyncNodeIp?: boolean | number;
+  ddnsLastDetectedIp?: string;
+  ddnsLastAppliedIp?: string;
+  ddnsLastStatus?: string;
 }
 
 export interface CrossEntryProbeSourceOverview {

@@ -129,4 +129,61 @@ class DynamicDnsServiceTests {
         assertEquals(false, DynamicDnsService.isDnsPodNoRecordError(
                 "DNSPod [AuthFailure.SignatureFailure]: 签名错误"));
     }
+
+    @Test
+    void syncDetectedNodeIpUpdatesNodeTunnelAssetAndNotifiesFailover() {
+        var jdbc = org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        var failover = org.mockito.Mockito.mock(CrossEntryFailoverService.class);
+        var service = new DynamicDnsService(jdbc, org.mockito.Mockito.mock(org.springframework.web.client.RestTemplate.class),
+                org.mockito.Mockito.mock(TelegramNotificationService.class));
+        service.setCrossEntryFailoverService(failover);
+
+        java.util.Map<String, Object> rule = java.util.Map.of(
+                "id", 15L,
+                "source_type", "node",
+                "node_id", 21L,
+                "record_name", "ali1.example.com",
+                "sync_node_ip", 1
+        );
+        service.syncDetectedNodeIp(rule, "A", "47.242.88.99", 5000L);
+
+        org.mockito.Mockito.verify(jdbc).update(
+                "UPDATE node SET ip=?,updated_time=? WHERE id=? AND (ip IS NULL OR ip<>?)",
+                "47.242.88.99", 5000L, 21L, "47.242.88.99");
+        org.mockito.Mockito.verify(jdbc).update(
+                "UPDATE tunnel SET in_ip=?,updated_time=? WHERE in_node_id=? AND (in_ip IS NULL OR in_ip<>?)",
+                "47.242.88.99", 5000L, 21L, "47.242.88.99");
+        org.mockito.Mockito.verify(jdbc).update(
+                "UPDATE server_asset SET ipv4=?,updated_time=? WHERE node_id=? AND (ipv4 IS NULL OR ipv4<>?)",
+                "47.242.88.99", 5000L, 21L, "47.242.88.99");
+        org.mockito.Mockito.verify(failover).notifyNodePublicIp(21L, "ali1.example.com", "A", "47.242.88.99");
+    }
+
+    @Test
+    void syncAppliedNodeDomainBindsServerIpAndTunnelOutIpOnlyWhenSyncEnabled() {
+        var jdbc = org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        var service = new DynamicDnsService(jdbc, org.mockito.Mockito.mock(org.springframework.web.client.RestTemplate.class),
+                org.mockito.Mockito.mock(TelegramNotificationService.class));
+
+        service.syncAppliedNodeDomain(java.util.Map.of(
+                "source_type", "node",
+                "node_id", 21L,
+                "record_name", "ali1.example.com",
+                "sync_node_ip", 0
+        ), "A", 6000L);
+        org.mockito.Mockito.verifyNoInteractions(jdbc);
+
+        service.syncAppliedNodeDomain(java.util.Map.of(
+                "source_type", "node",
+                "node_id", 21L,
+                "record_name", "ali1.example.com",
+                "sync_node_ip", 1
+        ), "A", 6000L);
+        org.mockito.Mockito.verify(jdbc).update(
+                "UPDATE node SET server_ip=?,updated_time=? WHERE id=? AND (server_ip IS NULL OR server_ip<>?)",
+                "ali1.example.com", 6000L, 21L, "ali1.example.com");
+        org.mockito.Mockito.verify(jdbc).update(
+                "UPDATE tunnel SET out_ip=?,updated_time=? WHERE out_node_id=? AND (out_ip IS NULL OR out_ip<>?)",
+                "ali1.example.com", 6000L, 21L, "ali1.example.com");
+    }
 }

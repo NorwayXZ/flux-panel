@@ -27,6 +27,8 @@ public class CrossEntryFailoverSaveDto {
     private String apiToken;
     private String recordType = "A";
     private Integer ttl = 60;
+    private String probeSourceType = "panel";
+    private Long probeSourceId;
     /** Null means the link is permanent; otherwise the link is disabled at this epoch millisecond. */
     private Long expiresAt;
     @JsonIgnore

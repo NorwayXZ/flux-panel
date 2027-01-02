@@ -23,6 +23,7 @@ public class CrossEntryFailoverSchemaInitializer {
                     + "id bigint unsigned NOT NULL AUTO_INCREMENT, user_id int NOT NULL, name varchar(100) NOT NULL, "
                     + "domain varchar(253) NOT NULL, zone_id varchar(64) NOT NULL, record_id varchar(64) NOT NULL, "
                     + "api_token varchar(2048) NOT NULL, record_type varchar(8) NOT NULL DEFAULT 'A', ttl int NOT NULL DEFAULT 60, "
+                    + "probe_source_type varchar(16) NOT NULL DEFAULT 'panel', probe_source_id bigint DEFAULT NULL, "
                     + "probe_interval_ms int NOT NULL DEFAULT 2000, connect_timeout_ms int NOT NULL DEFAULT 1200, "
                     + "failure_threshold int NOT NULL DEFAULT 2, recovery_threshold int NOT NULL DEFAULT 3, "
                     + "cooldown_seconds int NOT NULL DEFAULT 30, auto_failback tinyint NOT NULL DEFAULT 0, enabled tinyint NOT NULL DEFAULT 1, "
@@ -77,6 +78,8 @@ public class CrossEntryFailoverSchemaInitializer {
             ensureColumn("cross_entry_failover_event", "from_node_name", "varchar(100) DEFAULT NULL AFTER to_member_id");
             ensureColumn("cross_entry_failover_event", "to_node_name", "varchar(100) DEFAULT NULL AFTER from_node_name");
             ensureColumn("cross_entry_failover_group", "dns_zone_id", "bigint DEFAULT NULL AFTER domain");
+            ensureColumn("cross_entry_failover_group", "probe_source_type", "varchar(16) NOT NULL DEFAULT 'panel' AFTER ttl");
+            ensureColumn("cross_entry_failover_group", "probe_source_id", "bigint DEFAULT NULL AFTER probe_source_type");
             ensureColumn("cross_entry_failover_group", "expires_at", "bigint DEFAULT NULL AFTER enabled");
             boolean activeSinceAdded = ensureColumn("cross_entry_failover_group", "active_since_at", "bigint DEFAULT NULL AFTER active_member_id");
             // Default stays failover so upgrading never changes existing DNS behaviour.

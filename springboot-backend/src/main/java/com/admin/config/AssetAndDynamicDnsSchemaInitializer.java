@@ -43,7 +43,7 @@ public class AssetAndDynamicDnsSchemaInitializer {
                     + "provider_source varchar(16) NOT NULL DEFAULT 'dynamic',provider_ref_id bigint NOT NULL,provider varchar(24) NOT NULL,"
                     + "zone_ref_id bigint DEFAULT NULL,zone_name varchar(253) NOT NULL,record_name varchar(253) NOT NULL,"
                     + "record_type varchar(8) NOT NULL,ttl int NOT NULL DEFAULT 600,check_interval_seconds int NOT NULL DEFAULT 60,"
-                    + "enabled tinyint NOT NULL DEFAULT 1,last_detected_ip varchar(128) DEFAULT NULL,last_applied_ip varchar(128) DEFAULT NULL,"
+                    + "enabled tinyint NOT NULL DEFAULT 1,sync_node_ip tinyint NOT NULL DEFAULT 1,last_detected_ip varchar(128) DEFAULT NULL,last_applied_ip varchar(128) DEFAULT NULL,"
                     + "provider_record_id varchar(128) DEFAULT NULL,last_status varchar(24) NOT NULL DEFAULT 'pending',"
                     + "last_error varchar(500) DEFAULT NULL,last_checked_at bigint DEFAULT NULL,last_updated_at bigint DEFAULT NULL,"
                     + "created_time bigint NOT NULL,updated_time bigint NOT NULL,PRIMARY KEY(id),"
@@ -51,6 +51,7 @@ public class AssetAndDynamicDnsSchemaInitializer {
                     + ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
             ensureColumn("dynamic_dns_rule", "source_type", "varchar(16) NOT NULL DEFAULT 'node' AFTER name");
             ensureColumn("dynamic_dns_rule", "connector_id", "bigint DEFAULT NULL AFTER node_id");
+            ensureColumn("dynamic_dns_rule", "sync_node_ip", "tinyint NOT NULL DEFAULT 1 AFTER enabled");
             ensureNullableColumn("dynamic_dns_rule", "node_id", "bigint DEFAULT NULL");
             ensureIndex("dynamic_dns_rule", "idx_dynamic_dns_source", "source_type,node_id,connector_id");
             jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS dynamic_dns_history ("

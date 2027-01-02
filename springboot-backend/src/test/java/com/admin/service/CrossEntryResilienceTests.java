@@ -452,4 +452,83 @@ class CrossEntryResilienceTests {
         assertEquals(true, ReflectionTestUtils.invokeMethod(authorized, "pendingEntryAddressMatches", 7L, "9.9.9.9:443"));
         assertEquals(false, ReflectionTestUtils.invokeMethod(authorized, "pendingEntryAddressMatches", 7L, "1.1.1.1:443"));
     }
+
+    @Test
+    void agentSyncedDdnsNewIpVerifiedViaDomesticProbeClearsOldIpPenaltiesAndBypassesDnsLag() {
+        jdbc.execute("CREATE TABLE dynamic_dns_rule (id BIGINT PRIMARY KEY,enabled BOOLEAN,source_type VARCHAR(16),"
+                + "sync_node_ip INT,node_id BIGINT,record_name VARCHAR(253),record_type VARCHAR(8),"
+                + "last_detected_ip VARCHAR(128),last_applied_ip VARCHAR(128),last_status VARCHAR(24),"
+                + "last_checked_at BIGINT,updated_time BIGINT)");
+        jdbc.execute("CREATE TABLE internal_connector (id BIGINT PRIMARY KEY,name VARCHAR(100),version VARCHAR(32),"
+                + "status INT,connector_role VARCHAR(32))");
+        jdbc.update("INSERT INTO internal_connector VALUES(88,'上海宽带探测','2.85.0',1,'service')");
+        jdbc.update("INSERT INTO dynamic_dns_rule VALUES(11,TRUE,'node',1,2,'ali2.example.com','A','47.242.88.99','47.242.88.99','success',2000,2000)");
+        jdbc.update("UPDATE cross_entry_failover_member SET entry_host='ali2.example.com',fail_count=4,"
+                + "switch_rejected_until=999999,switch_rejected_reason='旧 IP 不可达',"
+                + "quality_suppressed_until=999999,quality_suppressed_reason='旧 IP 抖动',"
+                + "quality_baseline_ms=42,quality_state='degraded',quality_bad_count=3 WHERE id=2");
+
+        // External DNS still returns stale blocked IP 1.1.1.1 due to TTL cache, while Agent DDNS already reported 47.242.88.99.
+        doReturn(List.of("1.1.1.1")).when(service).resolveAddresses("ali2.example.com", "A");
+        doReturn(true).when(service).isEntryNodeOnline(2L);
+        Map<String, Object> group = group();
+        group.put("probeSourceType", "connector");
+        group.put("probeSourceId", 88L);
+
+        com.admin.common.dto.GostDto probeOk = new com.admin.common.dto.GostDto();
+        probeOk.setMsg("OK");
+        probeOk.setData(com.alibaba.fastjson.JSONObject.parseObject("{\"success\":true,\"averageTime\":26.4}"));
+        doReturn(probeOk).when(service).sendRemoteTcpProbe(eq("connector"), eq(88L), any(), anyLong());
+        doReturn(true).when(service).isProbeConnectorOnline(88L);
+
+        service.notifyNodePublicIp(2L, "ali2.example.com", "A", "47.242.88.99");
+        assertEquals(false, ReflectionTestUtils.invokeMethod(service, "refreshMemberAddresses", group, members(), 2500L));
+
+        Map<String, Object> updated = jdbc.queryForMap("SELECT entry_address,fail_count,switch_rejected_until,"
+                + "quality_suppressed_until,quality_baseline_ms,quality_state,address_refresh_error "
+                + "FROM cross_entry_failover_member WHERE id=2");
+        assertEquals("47.242.88.99", updated.get("entry_address"));
+        assertEquals(0, ((Number) updated.get("fail_count")).intValue());
+        assertNull(updated.get("switch_rejected_until"));
+        assertNull(updated.get("quality_suppressed_until"));
+        assertNull(updated.get("quality_baseline_ms"));
+        assertEquals("unknown", updated.get("quality_state"));
+        assertNull(updated.get("address_refresh_error"));
+    }
+
+    @Test
+    void newSwappedIpBlockedInMainlandChinaStaysRejectedAndOfflineProbeSourceNeverBlamesEntry() {
+        jdbc.execute("CREATE TABLE dynamic_dns_rule (id BIGINT PRIMARY KEY,enabled BOOLEAN,source_type VARCHAR(16),"
+                + "sync_node_ip INT,node_id BIGINT,record_name VARCHAR(253),record_type VARCHAR(8),"
+                + "last_detected_ip VARCHAR(128),last_applied_ip VARCHAR(128),last_status VARCHAR(24),"
+                + "last_checked_at BIGINT,updated_time BIGINT)");
+        jdbc.execute("CREATE TABLE internal_connector (id BIGINT PRIMARY KEY,name VARCHAR(100),version VARCHAR(32),"
+                + "status INT,connector_role VARCHAR(32))");
+        jdbc.update("INSERT INTO internal_connector VALUES(88,'上海宽带探测','2.85.0',1,'service')");
+        jdbc.update("INSERT INTO dynamic_dns_rule VALUES(11,TRUE,'node',1,2,'ali2.example.com','A','47.242.99.1','47.242.99.1','success',2000,2000)");
+        jdbc.update("UPDATE cross_entry_failover_member SET entry_host='ali2.example.com' WHERE id=2");
+        doReturn(true).when(service).isEntryNodeOnline(anyLong());
+
+        Map<String, Object> group = group();
+        group.put("probeSourceType", "connector");
+        group.put("probeSourceId", 88L);
+
+        com.admin.common.dto.GostDto blocked = new com.admin.common.dto.GostDto();
+        blocked.setMsg("OK");
+        blocked.setData(com.alibaba.fastjson.JSONObject.parseObject("{\"success\":false,\"errorMessage\":\"i/o timeout\"}"));
+        doReturn(blocked).when(service).sendRemoteTcpProbe(eq("connector"), eq(88L), any(), anyLong());
+        doReturn(true).when(service).isProbeConnectorOnline(88L);
+
+        assertEquals(false, ReflectionTestUtils.invokeMethod(service, "refreshMemberAddresses", group, members(), 2500L));
+        assertEquals("1.1.1.1", jdbc.queryForObject("SELECT entry_address FROM cross_entry_failover_member WHERE id=2", String.class));
+        assertTrue(jdbc.queryForObject("SELECT address_refresh_error FROM cross_entry_failover_member WHERE id=2", String.class)
+                .contains("国内探测源无法连接入口 47.242.99.1:443"));
+
+        // When the domestic probe source itself goes offline, probe() marks sourceFailure=true rather than blaming the entry.
+        doReturn(false).when(service).isProbeConnectorOnline(88L);
+        CrossEntryFailoverService.ProbeResult offlineProbe = service.probe(group, members().get(0), 500);
+        assertTrue(offlineProbe.sourceFailure());
+        assertFalse(offlineProbe.healthy());
+        assertTrue(offlineProbe.error().contains("Connector 离线"));
+    }
 }

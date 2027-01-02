@@ -19,4 +19,5 @@ public class DynamicDnsRuleSaveDto {
     private Integer ttl;
     private Integer checkIntervalSeconds;
     private Boolean enabled;
+    private Boolean syncNodeIp;
 }

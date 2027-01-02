@@ -103,6 +103,7 @@ public class CrossEntryFailoverService {
     private static final ZoneId PANEL_ZONE = ZoneId.of("Asia/Shanghai");
     private static final long TRAFFIC_USAGE_MAX_SAMPLE_WINDOW_MS = 15_000L;
     private static final long ENTRY_DNS_REFRESH_MS = 60_000L;
+    private static final long FAST_ENTRY_DNS_REFRESH_MS = 10_000L;
     private static final long CHECK_INITIAL_DELAY_MS = 15_000L;
     private static final long CHECK_INTERVAL_MS = 1_000L;
     private static final long QUALITY_SOURCE_BACKOFF_MS = 30_000L;
@@ -143,6 +144,7 @@ public class CrossEntryFailoverService {
     private final Set<Long> inFlightGroups = ConcurrentHashMap.newKeySet();
     private final Map<String, List<Long>> activityGroups = new ConcurrentHashMap<>();
     private final Map<Long, Long> lastEntryDnsRefresh = new ConcurrentHashMap<>();
+    private final Map<Long, Long> nodePublicIpUpdatedAt = new ConcurrentHashMap<>();
     private final Map<Long, Long> nodeOfflineSince = new ConcurrentHashMap<>();
     private final Map<Long, Long> qualitySourceBackoffUntil = new ConcurrentHashMap<>();
     private final Map<Long, Long> lastDnsDriftCheck = new ConcurrentHashMap<>();
@@ -214,14 +216,24 @@ public class CrossEntryFailoverService {
 
     public R listProbeSources() {
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("nodes", jdbcTemplate.queryForList(
-                "SELECT id,name,COALESCE(NULLIF(server_ip,''),ip) AS address,status,version "
-                        + "FROM node ORDER BY status DESC,name,id"));
+        List<Map<String, Object>> nodes = jdbcTemplate.queryForList(
+                "SELECT id,name,COALESCE(NULLIF(server_ip,''),ip) AS address,ip,server_ip AS serverIp,status,version "
+                        + "FROM node ORDER BY status DESC,name,id");
+        Map<Long, Map<String, Object>> ddnsBindings = loadNodeDdnsBindings(null);
+        for (Map<String, Object> node : nodes) {
+            attachNodeDdnsBinding(node, nullableLong(node.get("id")), ddnsBindings);
+        }
+        result.put("nodes", nodes);
         result.put("connectors", jdbcTemplate.queryForList(
                 "SELECT id,name,platform,version,remote_ip AS remoteIp,last_seen AS lastSeen,status "
                         + "FROM internal_connector WHERE status=1 AND connector_role='service' ORDER BY last_seen DESC,name,id"));
         result.put("minimumRemoteVersion", MIN_REMOTE_QUALITY_VERSION);
         return R.ok(result);
+    }
+
+    public void notifyNodePublicIp(long nodeId, String recordName, String recordType, String ip) {
+        if (nodeId <= 0) return;
+        nodePublicIpUpdatedAt.put(nodeId, System.currentTimeMillis());
     }
 
     public void recordActivity(Long forwardId, Long reportingNodeId, Long reportedTotalConnections,
@@ -488,6 +500,7 @@ public class CrossEntryFailoverService {
     public R listGroups() {
         List<Map<String, Object>> groups = jdbcTemplate.queryForList(
                 "SELECT g.id,g.name,g.domain,g.dns_zone_id AS dnsZoneId,g.zone_id AS zoneId,z.zone_name AS zoneName,g.record_id AS recordId,g.record_type AS recordType,g.ttl,"
+                        + "COALESCE(g.probe_source_type,'panel') AS probeSourceType,g.probe_source_id AS probeSourceId,"
                         + "probe_interval_ms AS probeIntervalMs,connect_timeout_ms AS connectTimeoutMs,"
                         + "failure_threshold AS failureThreshold,recovery_threshold AS recoveryThreshold,"
                         + "cooldown_seconds AS cooldownSeconds,auto_failback AS autoFailback,expires_at AS expiresAt,routing_mode AS routingMode,enabled,state,active_member_id AS activeMemberId,"
@@ -780,8 +793,9 @@ public class CrossEntryFailoverService {
                         + "ON m.group_id=p.group_id AND m.forward_id=p.forward_id WHERE p.group_id=? AND m.id IS NULL", id);
             }
             jdbcTemplate.update("UPDATE cross_entry_failover_group SET expires_at=? WHERE id=?", dto.getExpiresAt(), id);
-            jdbcTemplate.update("UPDATE cross_entry_failover_group SET tcp_primary_preference_tolerance_ms=?,"
-                            + "quality_probe_status=? WHERE id=?",
+            jdbcTemplate.update("UPDATE cross_entry_failover_group SET probe_source_type=?,probe_source_id=?,"
+                            + "tcp_primary_preference_tolerance_ms=?,quality_probe_status=? WHERE id=?",
+                    dto.getProbeSourceType(), dto.getProbeSourceId(),
                     dto.getTcpPrimaryPreferenceToleranceMs(),
                     dto.getQualityEnabled() || dto.getTcpLatencySelectionEnabled() ? "pending" : "disabled", id);
 
@@ -1054,6 +1068,7 @@ public class CrossEntryFailoverService {
         if (message.contains("公共端口") || message.contains("端口范围") || message.contains("端口模式")) {
             errors.put("managedPublicPort", message);
         }
+        if (message.contains("连通性探测")) errors.put("probeSourceId", message);
         if (message.contains("质量探测")) errors.put("qualityProbeSourceId", message);
         if (message.contains("锁定入口")) errors.put("lockedMemberId", message);
         if (message.contains("到期时间") || message.contains("永久使用")) errors.put("expiresAt", message);
@@ -1682,13 +1697,23 @@ public class CrossEntryFailoverService {
         int timeout = number(group.get("connectTimeoutMs")).intValue();
         List<CompletableFuture<ProbeResult>> futures = members.stream()
                 .filter(member -> bool(member.get("enabled")))
-                .map(member -> CompletableFuture.supplyAsync(() -> probe(member, timeout), probeExecutor))
+                .map(member -> CompletableFuture.supplyAsync(() -> probe(group, member, timeout), probeExecutor))
                 .collect(Collectors.toList());
         List<ProbeResult> results = futures.stream().map(CompletableFuture::join).collect(Collectors.toList());
         long now = System.currentTimeMillis();
+        List<ProbeResult> validResults = results.stream().filter(result -> !result.sourceFailure()).collect(Collectors.toList());
+        ProbeResult sourceFailure = results.stream().filter(ProbeResult::sourceFailure).findFirst().orElse(null);
+        if (!results.isEmpty() && validResults.isEmpty() && sourceFailure != null) {
+            String warning = shorten("连通性探测源暂不可用，暂停自动切换并保持当前 DNS："
+                    + StringUtils.defaultIfBlank(sourceFailure.error(), "探测源无响应"), 500);
+            String pausedState = "error".equals(group.get("state")) ? "error" : "degraded";
+            jdbcTemplate.update("UPDATE cross_entry_failover_group SET state=?,last_error=?,last_checked_at=?,updated_time=? WHERE id=?",
+                    pausedState, warning, now, now, groupId);
+            return;
+        }
         int failureThreshold = number(group.get("failureThreshold")).intValue();
         int recoveryThreshold = number(group.get("recoveryThreshold")).intValue();
-        for (ProbeResult result : results) updateMemberHealth(result, failureThreshold, recoveryThreshold, now);
+        for (ProbeResult result : validResults) updateMemberHealth(result, failureThreshold, recoveryThreshold, now);
 
         members = loadMembers(groupId);
         ScheduleContext schedule = scheduleContext(groupId, members, now);
@@ -1957,11 +1982,21 @@ public class CrossEntryFailoverService {
         return new GroupHealth(state, error);
     }
 
-    /** Resolves upstream entry domains occasionally; failures retain the last confirmed IP. */
+    /** Resolves upstream entry domains or Agent-synced DDNS addresses; failures retain the last confirmed IP. */
     private boolean refreshMemberAddresses(Map<String, Object> group, List<Map<String, Object>> members, long now) {
         long groupId = number(group.get("id")).longValue();
         Long previous = lastEntryDnsRefresh.get(groupId);
-        if (previous != null && now - previous < ENTRY_DNS_REFRESH_MS) return false;
+        boolean hasNodeIpSignal = members.stream()
+                .filter(member -> bool(member.get("enabled")))
+                .map(member -> nullableLong(member.get("entryNodeId")))
+                .filter(Objects::nonNull)
+                .anyMatch(nodeId -> previous == null || nodePublicIpUpdatedAt.getOrDefault(nodeId, 0L) > previous);
+        boolean needsFastRefresh = members.stream()
+                .filter(member -> bool(member.get("enabled")))
+                .anyMatch(member -> Set.of("unhealthy", "recovering").contains(Objects.toString(member.get("status"), ""))
+                        || StringUtils.isNotBlank(Objects.toString(member.get("addressRefreshError"), "")));
+        long refreshInterval = hasNodeIpSignal ? 0L : (needsFastRefresh ? FAST_ENTRY_DNS_REFRESH_MS : ENTRY_DNS_REFRESH_MS);
+        if (previous != null && now - previous < refreshInterval) return false;
         lastEntryDnsRefresh.put(groupId, now);
         String type = Objects.toString(group.get("recordType"), "A");
         String serviceDomain = StringUtils.removeEnd(Objects.toString(group.get("domain"), ""), ".");
@@ -1970,18 +2005,21 @@ public class CrossEntryFailoverService {
             String host = StringUtils.trimToEmpty(Objects.toString(member.get("entryHost"), ""));
             String nodeHost = StringUtils.trimToEmpty(currentEntryHost(member, now));
             if (!nodeHost.isEmpty() && !nodeHost.equalsIgnoreCase(host)) host = nodeHost;
-            if (host.isEmpty()) continue;
-            if (IpLiteralUtil.isLiteral(host) && dnsAddressMatches(host, Objects.toString(member.get("entryAddress"), ""))) {
+            List<String> syncedDdnsAddresses = findSyncedNodeDdnsAddresses(nullableLong(member.get("entryNodeId")), type);
+            if (host.isEmpty() && syncedDdnsAddresses.isEmpty()) continue;
+            if (syncedDdnsAddresses.isEmpty()
+                    && IpLiteralUtil.isLiteral(host)
+                    && dnsAddressMatches(host, Objects.toString(member.get("entryAddress"), ""))) {
                 clearAddressRefreshError(member, now);
                 continue;
             }
-            if (StringUtils.removeEnd(host, ".").equalsIgnoreCase(serviceDomain)) {
+            if (syncedDdnsAddresses.isEmpty() && StringUtils.removeEnd(host, ".").equalsIgnoreCase(serviceDomain)) {
                 setAddressRefreshError(member, "入口域名与容灾业务域名相同，已停止自动解析以避免循环", now);
                 continue;
             }
             try {
                 String oldAddress = Objects.toString(member.get("entryAddress"), "");
-                List<String> resolved = resolveAddresses(host, type);
+                List<String> resolved = !syncedDdnsAddresses.isEmpty() ? syncedDdnsAddresses : resolveAddresses(host, type);
                 if (resolved.stream().anyMatch(candidate -> dnsAddressMatches(candidate, oldAddress))) {
                     clearAddressRefreshError(member, now);
                     continue;
@@ -1993,11 +2031,15 @@ public class CrossEntryFailoverService {
                 if (hasAuthorizedAddressLoop(groupId, address)) {
                     throw new IllegalStateException("新 IP 与客户授权的落地地址相同，可能产生循环转发");
                 }
-                Map<String, Object> candidate = new LinkedHashMap<>(member);
+                Map<String, Object> candidate = copyMemberMap(member);
                 candidate.put("entryAddress", address);
-                ProbeResult probe = probe(candidate, number(group.get("connectTimeoutMs")).intValue());
+                ProbeResult probe = probe(group, candidate, number(group.get("connectTimeoutMs")).intValue());
+                if (probe.sourceFailure()) {
+                    throw new IllegalStateException("连通性探测源暂不可用，稍后重试验证新 IP " + address + "：" + probe.error());
+                }
                 if (!probe.healthy()) throw new IllegalStateException("新 IP 尚未通过入口 TCP 检测：" + probe.error());
-                if (!resolveAddresses(host, type).stream().anyMatch(current -> dnsAddressMatches(address, current))) {
+                List<String> rechecked = resolveCandidateAddresses(member, host, type);
+                if (!rechecked.stream().anyMatch(current -> dnsAddressMatches(address, current))) {
                     throw new IllegalStateException("域名解析已再次变化，等待下一轮确认");
                 }
                 boolean current = Objects.equals(nullableLong(group.get("activeMemberId")), nullableLong(member.get("id")));
@@ -2005,17 +2047,92 @@ public class CrossEntryFailoverService {
                     updateActiveEntryAddress(group, member, address, now);
                     return true;
                 }
-                jdbcTemplate.update("UPDATE cross_entry_failover_member SET entry_address=?,address_refresh_error=NULL,updated_time=? WHERE id=? AND entry_address=?",
+                jdbcTemplate.update("UPDATE cross_entry_failover_member SET entry_address=?,address_refresh_error=NULL,"
+                                + "fail_count=0,last_error=NULL,switch_rejected_until=NULL,switch_rejected_reason=NULL,"
+                                + "quality_suppressed_until=NULL,quality_suppressed_reason=NULL,quality_recovery_observe_until=NULL,"
+                                + "quality_baseline_ms=NULL,quality_state='unknown',quality_bad_count=0,quality_good_count=0,"
+                                + "updated_time=? WHERE id=? AND entry_address=?",
                         address, now, member.get("id"), oldAddress);
                 member.put("entryAddress", address);
                 member.put("addressRefreshError", null);
+                clearMemberPenaltiesInMemory(member);
                 addEvent(groupId, nullableLong(member.get("id")), nullableLong(member.get("id")), "入口域名地址变化", "success",
                         "已验证新地址 " + address + "，旧地址 " + oldAddress);
             } catch (RuntimeException error) {
-                setAddressRefreshError(member, "入口域名 " + host + " 更新失败，保留旧地址：" + error.getMessage(), now);
+                String label = StringUtils.defaultIfBlank(host, Objects.toString(member.get("nodeName"), "节点"));
+                setAddressRefreshError(member, "入口域名 " + label + " 更新失败，保留旧地址：" + error.getMessage(), now);
             }
         }
         return false;
+    }
+
+    List<String> resolveCandidateAddresses(Map<String, Object> member, String host, String recordType) {
+        List<String> synced = member == null ? List.of()
+                : findSyncedNodeDdnsAddresses(nullableLong(member.get("entryNodeId")), recordType);
+        if (!synced.isEmpty()) return synced;
+        return resolveAddresses(host, recordType);
+    }
+
+    List<String> findSyncedNodeDdnsAddresses(Long nodeId, String recordType) {
+        if (nodeId == null || nodeId <= 0) return List.of();
+        String normalizedType = StringUtils.defaultIfBlank(recordType, "A").toUpperCase(Locale.ROOT);
+        try {
+            List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                    "SELECT enabled,sync_node_ip AS syncNodeIp,source_type AS sourceType,"
+                            + "last_detected_ip AS lastDetectedIp,last_applied_ip AS lastAppliedIp "
+                            + "FROM dynamic_dns_rule WHERE node_id=? AND UPPER(record_type)=? "
+                            + "ORDER BY COALESCE(last_checked_at,0) DESC,updated_time DESC",
+                    nodeId, normalizedType);
+            List<String> addresses = new ArrayList<>();
+            for (Map<String, Object> row : rows) {
+                if (!bool(row.get("enabled"))) continue;
+                String rowSource = StringUtils.defaultIfBlank(Objects.toString(row.get("sourceType"), "node"), "node");
+                if (!"node".equalsIgnoreCase(rowSource)) continue;
+                if (row.get("syncNodeIp") != null && !bool(row.get("syncNodeIp"))) continue;
+                String candidate = StringUtils.trimToEmpty(Objects.toString(row.get("lastDetectedIp"), ""));
+                if (candidate.isEmpty()) {
+                    candidate = StringUtils.trimToEmpty(Objects.toString(row.get("lastAppliedIp"), ""));
+                }
+                if (isMatchingIpLiteral(candidate, normalizedType) && !addresses.contains(candidate)) {
+                    addresses.add(candidate);
+                }
+            }
+            return addresses;
+        } catch (DataAccessException e) {
+            return List.of();
+        }
+    }
+
+    private boolean isMatchingIpLiteral(String value, String recordType) {
+        if (!IpLiteralUtil.isLiteral(value)) return false;
+        try {
+            InetAddress parsed = InetAddress.getByName(value);
+            return ("A".equalsIgnoreCase(recordType) && parsed instanceof Inet4Address)
+                    || ("AAAA".equalsIgnoreCase(recordType) && parsed instanceof Inet6Address);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private Map<String, Object> copyMemberMap(Map<String, Object> source) {
+        Map<String, Object> copy = new org.springframework.util.LinkedCaseInsensitiveMap<>();
+        if (source != null) copy.putAll(source);
+        return copy;
+    }
+
+    private void clearMemberPenaltiesInMemory(Map<String, Object> member) {
+        if (member == null) return;
+        member.put("failCount", 0);
+        member.put("lastError", null);
+        member.put("switchRejectedUntil", null);
+        member.put("switchRejectedReason", null);
+        member.put("qualitySuppressedUntil", null);
+        member.put("qualitySuppressedReason", null);
+        member.put("qualityRecoveryObserveUntil", null);
+        member.put("qualityBaselineMs", null);
+        member.put("qualityState", "unknown");
+        member.put("qualityBadCount", 0);
+        member.put("qualityGoodCount", 0);
     }
 
     /** Follows node address edits; returns null when the forward can no longer be traced to a node. */
@@ -2109,7 +2226,7 @@ public class CrossEntryFailoverService {
                         + "VALUES (?,?,?,?,?,?,'applying',?,?)",
                 groupId, memberId, memberId, oldAddress, address, "入口域名地址变化", now, now);
         try {
-            Map<String, Object> replacement = new LinkedHashMap<>(member);
+            Map<String, Object> replacement = copyMemberMap(member);
             replacement.put("entryAddress", address);
             requireExpectedDnsBeforeSwitch(group, oldAddress, groupId);
             updateCloudflareDns(group, replacement);
@@ -2131,8 +2248,13 @@ public class CrossEntryFailoverService {
     private void confirmActiveEntryAddress(long groupId, Map<String, Object> member, String address, long now) {
         String old = Objects.toString(member.get("entryAddress"), "");
         if (!dnsAddressMatches(old, address)) {
-            jdbcTemplate.update("UPDATE cross_entry_failover_member SET entry_address=?,address_refresh_error=NULL,updated_time=? WHERE id=? AND entry_address=?",
+            jdbcTemplate.update("UPDATE cross_entry_failover_member SET entry_address=?,address_refresh_error=NULL,"
+                            + "fail_count=0,last_error=NULL,switch_rejected_until=NULL,switch_rejected_reason=NULL,"
+                            + "quality_suppressed_until=NULL,quality_suppressed_reason=NULL,quality_recovery_observe_until=NULL,"
+                            + "quality_baseline_ms=NULL,quality_state='unknown',quality_bad_count=0,quality_good_count=0,"
+                            + "updated_time=? WHERE id=? AND entry_address=?",
                     address, now, member.get("id"), old);
+            clearMemberPenaltiesInMemory(member);
             addEvent(groupId, nullableLong(member.get("id")), nullableLong(member.get("id")), "入口域名地址变化", "success",
                     "DNS 已确认指向 " + address + "，原地址 " + old);
         }
@@ -2481,6 +2603,92 @@ public class CrossEntryFailoverService {
                 now, now, group.get("id"));
     }
 
+    private String connectivitySourceError(Map<String, Object> group) {
+        if (group == null) return null;
+        String sourceType = StringUtils.defaultIfBlank(Objects.toString(group.get("probeSourceType"), "panel"), "panel");
+        Long sourceId = nullableLong(group.get("probeSourceId"));
+        if ("panel".equals(sourceType)) return null;
+        if (sourceId == null) return "连通性探测源未配置";
+        if ("node".equals(sourceType)) {
+            List<Map<String, Object>> rows = jdbcTemplate.queryForList("SELECT name,version FROM node WHERE id=?", sourceId);
+            if (rows.isEmpty()) return "连通性探测节点不存在";
+            if (!isProbeNodeOnline(sourceId)) return "连通性探测节点离线";
+            String version = Objects.toString(rows.get(0).get("version"), "");
+            if (!AgentVersionUtil.isAtLeast(version, MIN_REMOTE_QUALITY_VERSION)) {
+                return "连通性探测节点 Agent 需要升级到 " + MIN_REMOTE_QUALITY_VERSION;
+            }
+            return null;
+        }
+        if ("connector".equals(sourceType)) {
+            List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                    "SELECT name,version FROM internal_connector WHERE id=? AND status=1 AND connector_role='service'", sourceId);
+            if (rows.isEmpty()) return "连通性探测 Connector 不存在";
+            if (!isProbeConnectorOnline(sourceId)) return "连通性探测 Connector 离线";
+            String version = Objects.toString(rows.get(0).get("version"), "");
+            if (!AgentVersionUtil.isAtLeast(version, MIN_REMOTE_QUALITY_VERSION)) {
+                return "连通性探测 Connector 需要升级到 " + MIN_REMOTE_QUALITY_VERSION;
+            }
+            return null;
+        }
+        return "连通性探测源类型不正确";
+    }
+
+    ProbeResult probe(Map<String, Object> group, Map<String, Object> member, int timeoutMs) {
+        String sourceType = group == null ? "panel"
+                : StringUtils.defaultIfBlank(Objects.toString(group.get("probeSourceType"), "panel"), "panel");
+        if ("panel".equals(sourceType)) {
+            return probe(member, timeoutMs);
+        }
+        long nodeId = number(member.get("entryNodeId")).longValue();
+        if (isEntryNodeOnline(nodeId)) {
+            nodeOfflineSince.remove(nodeId);
+        } else {
+            long now = System.currentTimeMillis();
+            long offlineSince = nodeOfflineSince.computeIfAbsent(nodeId, ignored -> now);
+            boolean alreadyFailed = Set.of("unhealthy", "recovering").contains(Objects.toString(member.get("status"), ""));
+            if (alreadyFailed || now - offlineSince >= NODE_OFFLINE_GRACE_MS) {
+                return new ProbeResult(member, false, null, "入口节点离线");
+            }
+        }
+        String sourceError = connectivitySourceError(group);
+        if (sourceError != null) {
+            return ProbeResult.sourceFailed(member, sourceError);
+        }
+        String address = Objects.toString(member.get("entryAddress"));
+        int port = number(member.get("entryPort")).intValue();
+        String endpoint = address + ":" + port;
+        JSONObject request = new JSONObject();
+        request.put("ip", address);
+        request.put("port", port);
+        request.put("count", 1);
+        request.put("timeout", timeoutMs);
+        long timeoutSeconds = Math.max(4L, (long) Math.ceil((timeoutMs + 500.0) / 1000.0) + 2L);
+        GostDto response = sendRemoteTcpProbe(sourceType, nullableLong(group.get("probeSourceId")), request, timeoutSeconds);
+        if (response == null || !"OK".equals(response.getMsg())) {
+            return ProbeResult.sourceFailed(member, response == null ? "连通性探测源无响应" : response.getMsg());
+        }
+        JSONObject data = responseData(response.getData());
+        if (data == null) return ProbeResult.sourceFailed(member, "连通性探测源返回为空");
+        boolean success = data.getBooleanValue("success");
+        if (success) {
+            recordSuccessfulProbes(member, 1);
+            Integer latency = roundedMetric(data, "averageTime", 1);
+            if (latency == null) {
+                List<Integer> samples = numericSamples(data.getJSONArray("samples"));
+                latency = average(samples);
+            }
+            return new ProbeResult(member, true, latency == null ? 1 : latency, null);
+        }
+        String detail = StringUtils.defaultIfBlank(data.getString("errorMessage"), "TCP 握手失败");
+        return new ProbeResult(member, false, null, "国内探测源无法连接入口 " + endpoint + "（" + detail + "）");
+    }
+
+    GostDto sendRemoteTcpProbe(String sourceType, Long sourceId, JSONObject request, long timeoutSeconds) {
+        return "node".equals(sourceType)
+                ? WebSocketServer.send_msg(sourceId, request, "TcpPing", timeoutSeconds)
+                : WebSocketServer.sendConnectorMsg(sourceId, request, "TcpPing", timeoutSeconds);
+    }
+
     ProbeResult probe(Map<String, Object> member, int timeoutMs) {
         long started = System.nanoTime();
         long nodeId = number(member.get("entryNodeId")).longValue();
@@ -2510,6 +2718,14 @@ public class CrossEntryFailoverService {
 
     boolean isEntryNodeOnline(long nodeId) {
         return WebSocketServer.isNodeOnline(nodeId);
+    }
+
+    boolean isProbeNodeOnline(long nodeId) {
+        return WebSocketServer.isNodeOnline(nodeId);
+    }
+
+    boolean isProbeConnectorOnline(long connectorId) {
+        return WebSocketServer.isConnectorOnline(connectorId);
     }
 
     static String probeFailureMessage(Exception error, String endpoint, int timeoutMs) {
@@ -2586,8 +2802,8 @@ public class CrossEntryFailoverService {
             requireExpectedDnsBeforeSwitch(group, expectedAddress, groupId);
             updateCloudflareDns(group, to);
             if (bool(group.get("postSwitchVerifyEnabled"))) {
-                ProbeResult targetProbe = probe(to, number(group.get("connectTimeoutMs")).intValue());
-                if (!targetProbe.healthy()) {
+                ProbeResult targetProbe = probe(group, to, number(group.get("connectTimeoutMs")).intValue());
+                if (!targetProbe.healthy() && !targetProbe.sourceFailure()) {
                     targetRejected = true;
                     jdbcTemplate.update("UPDATE cross_entry_switch_pending SET phase='rejected',updated_time=? WHERE group_id=?",
                             System.currentTimeMillis(), groupId);
@@ -2726,13 +2942,13 @@ public class CrossEntryFailoverService {
                 }
                 String host = Objects.toString(to.get("entryHost"), "");
                 boolean stillResolved = !"rejected".equals(pending.get("phase"))
-                        && resolveAddresses(host, Objects.toString(group.get("recordType"), "A"))
+                        && resolveCandidateAddresses(to, host, Objects.toString(group.get("recordType"), "A"))
                         .stream().anyMatch(address -> dnsAddressMatches(newAddress, address));
                 boolean duplicate = members.stream().anyMatch(other -> !Objects.equals(other.get("id"), to.get("id"))
                         && dnsAddressMatches(newAddress, Objects.toString(other.get("entryAddress"), "")));
                 if (!bool(to.get("enabled")) || !stillResolved || duplicate || hasAuthorizedAddressLoop(groupId, newAddress)) {
                     jdbcTemplate.update("UPDATE cross_entry_switch_pending SET phase='rejected',updated_time=? WHERE group_id=?", now, groupId);
-                    if (probe(to, number(group.get("connectTimeoutMs")).intValue()).healthy()) {
+                    if (probe(group, to, number(group.get("connectTimeoutMs")).intValue()).healthy()) {
                         updateCloudflareDns(group, to);
                         if (dnsAddressMatches(oldAddress, readProviderRecordContent(group))) {
                             restoreRecordedOldEntry(group, from, oldAddress, now);
@@ -2742,9 +2958,9 @@ public class CrossEntryFailoverService {
                     }
                     throw new IllegalStateException("新地址已失效或存在冲突，原入口不可用或 DNS 回退未确认");
                 }
-                Map<String, Object> candidate = new LinkedHashMap<>(to);
+                Map<String, Object> candidate = copyMemberMap(to);
                 candidate.put("entryAddress", newAddress);
-                ProbeResult addressProbe = probe(candidate, number(group.get("connectTimeoutMs")).intValue());
+                ProbeResult addressProbe = probe(group, candidate, number(group.get("connectTimeoutMs")).intValue());
                 if (!addressProbe.healthy()) throw new IllegalStateException("新入口地址暂不可用，等待重新确认");
                 confirmActiveEntryAddress(groupId, to, newAddress, now);
                 return false;
@@ -2756,8 +2972,8 @@ public class CrossEntryFailoverService {
                 throw new IllegalStateException("目标入口已变化或删除，无法自动确认 DNS");
             }
             boolean rejected = "rejected".equals(pending.get("phase")) || isSwitchRejected(to, now);
-            ProbeResult targetProbe = rejected ? null : probe(to, number(group.get("connectTimeoutMs")).intValue());
-            if (!rejected && targetProbe.healthy()) {
+            ProbeResult targetProbe = rejected ? null : probe(group, to, number(group.get("connectTimeoutMs")).intValue());
+            if (!rejected && (targetProbe.healthy() || targetProbe.sourceFailure())) {
                 completePendingSwitch(group, from, to, Objects.toString(pending.get("reason"), "入口切换"),
                         "；DNS 超时后已核对服务商记录", now);
                 return false;
@@ -2771,7 +2987,7 @@ public class CrossEntryFailoverService {
                     .filter(member -> !Objects.equals(member.get("id"), to.get("id")))
                     .filter(member -> !isSwitchRejected(member, now))
                     .filter(member -> !Objects.equals(member.get("id"), from == null ? null : from.get("id")))
-                    .filter(member -> probe(member, number(group.get("connectTimeoutMs")).intValue()).healthy())
+                    .filter(member -> probe(group, member, number(group.get("connectTimeoutMs")).intValue()).healthy())
                     .findFirst().orElse(null);
             if (alternative != null) {
                 jdbcTemplate.update("UPDATE cross_entry_switch_pending SET from_member_id=?,from_address=?,to_member_id=?,to_address=?,"
@@ -2787,7 +3003,7 @@ public class CrossEntryFailoverService {
                     || !dnsAddressMatches(oldAddress, Objects.toString(from.get("entryAddress"), ""))) {
                 throw new IllegalStateException("目标入口验证失败，原入口不存在或已变化；DNS 保持当前记录");
             }
-            ProbeResult originalProbe = probe(from, number(group.get("connectTimeoutMs")).intValue());
+            ProbeResult originalProbe = probe(group, from, number(group.get("connectTimeoutMs")).intValue());
             if (!originalProbe.healthy()) {
                 throw new IllegalStateException("切换目标和原入口均不可用；DNS 保持当前记录并继续重试");
             }
@@ -2832,7 +3048,7 @@ public class CrossEntryFailoverService {
         Map<String, Object> alternative = members.stream()
                 .filter(member -> bool(member.get("enabled")) && "healthy".equals(member.get("status")))
                 .filter(member -> !isSwitchRejected(member, now))
-                .filter(member -> probe(member, number(group.get("connectTimeoutMs")).intValue()).healthy())
+                .filter(member -> probe(group, member, number(group.get("connectTimeoutMs")).intValue()).healthy())
                 .findFirst().orElse(null);
         if (alternative == null) throw new IllegalStateException("原切换目标已删除，等待其他健康入口");
         long groupId = number(group.get("id")).longValue();
@@ -3253,8 +3469,11 @@ public class CrossEntryFailoverService {
                 throw new IllegalArgumentException("托管入口节点离线：" + node.getName());
             }
             String host = nodeAddress(node);
-            if (StringUtils.isBlank(host)) throw new IllegalArgumentException("入口节点缺少公网地址：" + node.getName());
-            String address = resolveAddress(host, recordType);
+            List<String> syncedAddresses = findSyncedNodeDdnsAddresses(node.getId(), recordType);
+            if (StringUtils.isBlank(host) && syncedAddresses.isEmpty()) {
+                throw new IllegalArgumentException("入口节点缺少公网地址：" + node.getName());
+            }
+            String address = !syncedAddresses.isEmpty() ? syncedAddresses.get(0) : resolveAddress(host, recordType);
             if (!addresses.add(address)) throw new IllegalArgumentException("托管入口节点不能使用相同的公网 IP：" + address);
             nodes.add(node);
         }
@@ -3629,8 +3848,11 @@ public class CrossEntryFailoverService {
             long nodeId = number(row.get("inNodeId")).longValue();
             if (!nodeIds.add(nodeId)) throw new IllegalArgumentException("每个候选入口必须来自不同节点");
             String host = Objects.toString(row.get("entryHost"), "").trim();
-            if (host.isEmpty()) throw new IllegalArgumentException("入口节点缺少公网地址：" + row.get("nodeName"));
-            String address = resolveAddress(host, recordType);
+            List<String> syncedAddresses = findSyncedNodeDdnsAddresses(nodeId, recordType);
+            if (host.isEmpty() && syncedAddresses.isEmpty()) {
+                throw new IllegalArgumentException("入口节点缺少公网地址：" + row.get("nodeName"));
+            }
+            String address = !syncedAddresses.isEmpty() ? syncedAddresses.get(0) : resolveAddress(host, recordType);
             if (!entryAddresses.add(address)) throw new IllegalArgumentException("候选入口必须使用不同的公网 IP");
             row.put("entryAddress", address);
             row.put("topologySignature", CrossEntryTopology.signature(address,
@@ -3695,6 +3917,24 @@ public class CrossEntryFailoverService {
             }
         }
         dto.setTtl(clamp(dto.getTtl(), 60, 86400));
+        dto.setProbeSourceType(StringUtils.lowerCase(StringUtils.defaultIfBlank(dto.getProbeSourceType(), "panel"), Locale.ROOT));
+        if (!Set.of("panel", "node", "connector").contains(dto.getProbeSourceType())) {
+            throw new IllegalArgumentException("连通性探测源类型不正确");
+        }
+        if (!"panel".equals(dto.getProbeSourceType()) && dto.getProbeSourceId() == null) {
+            throw new IllegalArgumentException("请选择连通性探测源");
+        }
+        if ("node".equals(dto.getProbeSourceType())) {
+            Integer count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM node WHERE id=?", Integer.class, dto.getProbeSourceId());
+            if (count == null || count == 0) throw new IllegalArgumentException("连通性探测节点不存在");
+        }
+        if ("connector".equals(dto.getProbeSourceType())) {
+            Integer count = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM internal_connector WHERE id=? AND status=1 AND connector_role='service'",
+                    Integer.class, dto.getProbeSourceId());
+            if (count == null || count == 0) throw new IllegalArgumentException("连通性探测 Connector 不存在");
+        }
+        if ("panel".equals(dto.getProbeSourceType())) dto.setProbeSourceId(null);
         dto.setProbeIntervalMs(clamp(dto.getProbeIntervalMs(), 1000, 60000));
         dto.setConnectTimeoutMs(clamp(dto.getConnectTimeoutMs(), 300, 10000));
         if (dto.getConnectTimeoutMs() >= dto.getProbeIntervalMs()) dto.setConnectTimeoutMs(Math.max(300, dto.getProbeIntervalMs() - 200));
@@ -3908,7 +4148,8 @@ public class CrossEntryFailoverService {
 
     private Map<String, Object> loadGroup(long id) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("SELECT id,name,domain,dns_zone_id AS dnsZoneId,zone_id AS zoneId,record_id AS recordId,api_token AS apiToken,"
-                + "record_type AS recordType,ttl,probe_interval_ms AS probeIntervalMs,connect_timeout_ms AS connectTimeoutMs,"
+                + "record_type AS recordType,ttl,COALESCE(probe_source_type,'panel') AS probeSourceType,probe_source_id AS probeSourceId,"
+                + "probe_interval_ms AS probeIntervalMs,connect_timeout_ms AS connectTimeoutMs,"
                 + "failure_threshold AS failureThreshold,recovery_threshold AS recoveryThreshold,cooldown_seconds AS cooldownSeconds,"
                 + "auto_failback AS autoFailback,expires_at AS expiresAt,routing_mode AS routingMode,quality_enabled AS qualityEnabled,quality_probe_source_type AS qualityProbeSourceType,"
                 + "quality_probe_source_id AS qualityProbeSourceId,quality_probe_count AS qualityProbeCount,quality_degrade_threshold_ms AS qualityDegradeThresholdMs,"
@@ -4062,13 +4303,65 @@ public class CrossEntryFailoverService {
                 + "last_out_flow_at AS lastOutFlowAt,last_activity_at AS lastActivityAt "
                 + "FROM cross_entry_failover_member WHERE group_id=? ORDER BY priority", groupId);
         long liveAfter = System.currentTimeMillis() - TELEMETRY_LIVE_WINDOW_MS;
+        Map<Long, Map<String, Object>> ddnsBindings = loadNodeDdnsBindings(null);
         for (Map<String, Object> member : members) {
             Long lastTelemetryAt = nullableLong(member.get("lastTelemetryAt"));
             boolean live = bool(member.get("telemetryReady")) && lastTelemetryAt != null && lastTelemetryAt >= liveAfter;
             member.put("telemetryLive", live);
             if (!live) member.put("currentConnections", 0L);
+            attachNodeDdnsBinding(member, nullableLong(member.get("entryNodeId")), ddnsBindings);
         }
         return members;
+    }
+
+    private Map<Long, Map<String, Object>> loadNodeDdnsBindings(String preferredRecordType) {
+        Map<Long, Map<String, Object>> byNode = new LinkedHashMap<>();
+        try {
+            List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                    "SELECT id AS ddnsRuleId,enabled,source_type AS sourceType,node_id AS nodeId,"
+                            + "record_name AS ddnsRecordName,record_type AS ddnsRecordType,"
+                            + "sync_node_ip AS ddnsSyncNodeIp,last_detected_ip AS ddnsLastDetectedIp,"
+                            + "last_applied_ip AS ddnsLastAppliedIp,last_status AS ddnsLastStatus "
+                            + "FROM dynamic_dns_rule WHERE node_id IS NOT NULL "
+                            + "ORDER BY CASE WHEN UPPER(record_type)='A' THEN 0 ELSE 1 END,updated_time DESC");
+            for (Map<String, Object> row : rows) {
+                if (!bool(row.get("enabled"))) continue;
+                String rowSource = StringUtils.defaultIfBlank(Objects.toString(row.get("sourceType"), "node"), "node");
+                if (!"node".equalsIgnoreCase(rowSource)) continue;
+                if (row.get("ddnsSyncNodeIp") == null) row.put("ddnsSyncNodeIp", true);
+                Long nodeId = nullableLong(row.get("nodeId"));
+                if (nodeId == null) continue;
+                if (!byNode.containsKey(nodeId)) {
+                    byNode.put(nodeId, row);
+                } else {
+                    Map<String, Object> current = byNode.get(nodeId);
+                    boolean rowSynced = bool(row.get("ddnsSyncNodeIp"));
+                    boolean currentSynced = bool(current.get("ddnsSyncNodeIp"));
+                    if (rowSynced && !currentSynced) {
+                        byNode.put(nodeId, row);
+                    } else if (rowSynced == currentSynced && StringUtils.isNotBlank(preferredRecordType)
+                            && preferredRecordType.equalsIgnoreCase(Objects.toString(row.get("ddnsRecordType"), ""))
+                            && !preferredRecordType.equalsIgnoreCase(Objects.toString(current.get("ddnsRecordType"), ""))) {
+                        byNode.put(nodeId, row);
+                    }
+                }
+            }
+        } catch (DataAccessException ignored) {
+        }
+        return byNode;
+    }
+
+    private void attachNodeDdnsBinding(Map<String, Object> target, Long nodeId, Map<Long, Map<String, Object>> ddnsBindings) {
+        if (target == null || nodeId == null || ddnsBindings == null) return;
+        Map<String, Object> ddns = ddnsBindings.get(nodeId);
+        if (ddns == null) return;
+        target.put("ddnsRuleId", ddns.get("ddnsRuleId"));
+        target.put("ddnsRecordName", ddns.get("ddnsRecordName"));
+        target.put("ddnsRecordType", ddns.get("ddnsRecordType"));
+        target.put("ddnsSyncNodeIp", bool(ddns.get("ddnsSyncNodeIp")));
+        target.put("ddnsLastDetectedIp", ddns.get("ddnsLastDetectedIp"));
+        target.put("ddnsLastAppliedIp", ddns.get("ddnsLastAppliedIp"));
+        target.put("ddnsLastStatus", ddns.get("ddnsLastStatus"));
     }
 
     private Map<String, Object> loadMember(Long id) {
@@ -4433,7 +4726,15 @@ public class CrossEntryFailoverService {
         entryDnsExecutor.shutdownNow();
     }
 
-    record ProbeResult(Map<String, Object> member, boolean healthy, Integer latencyMs, String error) {}
+    record ProbeResult(Map<String, Object> member, boolean healthy, Integer latencyMs, String error, boolean sourceFailure) {
+        ProbeResult(Map<String, Object> member, boolean healthy, Integer latencyMs, String error) {
+            this(member, healthy, latencyMs, error, false);
+        }
+
+        static ProbeResult sourceFailed(Map<String, Object> member, String error) {
+            return new ProbeResult(member, false, null, error, true);
+        }
+    }
 
     record QualityProbeResult(Map<String, Object> member, boolean success, Integer latencyMs,
                               Integer p95Ms, Integer jitterMs, Double lossPercent, String error, boolean sourceFailure) {

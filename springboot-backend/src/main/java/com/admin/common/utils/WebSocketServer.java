@@ -61,6 +61,10 @@ public class WebSocketServer extends TextWebSocketHandler {
     @Resource
     com.admin.service.NodeMetricHistory nodeMetricHistory;
 
+    @org.springframework.context.annotation.Lazy
+    @Resource
+    com.admin.service.DynamicDnsService dynamicDnsService;
+
     // 存储所有活跃的 WebSocket 连接（
     private static final CopyOnWriteArraySet<WebSocketSession> activeSessions = new CopyOnWriteArraySet<>();
     
@@ -404,6 +408,9 @@ public class WebSocketServer extends TextWebSocketHandler {
                         log.info("关闭节点 {} 旧连接失败: {}", nodeId, e.getMessage());
                     }
                 }
+                if (dynamicDnsService != null && isNodeOnline(nodeId)) {
+                    dynamicDnsService.triggerNodeSyncAsync(nodeId);
+                }
             }
 
         } catch (Exception e) {
@@ -598,12 +605,15 @@ public class WebSocketServer extends TextWebSocketHandler {
 
     static boolean isConflictingIdentity(WebSocketSession active, WebSocketSession candidate) {
         if (active == null || !active.isOpen() || active.equals(candidate)) return false;
+        String activeMachine = attribute(active, "machineFingerprint");
+        String candidateMachine = attribute(candidate, "machineFingerprint");
+        if (!activeMachine.isBlank() && Objects.equals(activeMachine, candidateMachine)) {
+            return false;
+        }
         String expectedIp = attribute(candidate, "expectedIp");
         boolean activeExpected = !expectedIp.isBlank() && Objects.equals(expectedIp, attribute(active, "remoteIp"));
         boolean candidateExpected = !expectedIp.isBlank() && Objects.equals(expectedIp, attribute(candidate, "remoteIp"));
         if (activeExpected != candidateExpected) return activeExpected;
-        String activeMachine = attribute(active, "machineFingerprint");
-        String candidateMachine = attribute(candidate, "machineFingerprint");
         if (!activeMachine.isBlank() && !candidateMachine.isBlank()) {
             return !Objects.equals(activeMachine, candidateMachine);
         }
