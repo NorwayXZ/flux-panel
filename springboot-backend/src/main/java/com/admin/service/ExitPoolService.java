@@ -340,7 +340,7 @@ public class ExitPoolService {
         if (known == null || known == 0) return R.err("只能检测出口池里的 IP");
         JSONObject reputation = JSONObject.parseObject(ipQualityService.reputation(address).toJSONString());
         if (!reputation.getBooleanValue("configured")) {
-            return R.err("还没有配置 IPQualityScore 或 AbuseIPDB 的密钥，可以在“IP 质量检测”页面配置后再检测");
+            return R.err("还没有配置 IPQualityScore 或 AbuseIPDB 的密钥，请先在“家宽出口”页面点击“配置密钥”保存后再检测");
         }
         long now = System.currentTimeMillis();
         jdbc.update("UPDATE exit_ip_info SET ipqs_score=?, abuse_score=?, reputation_json=?, reputation_at=? WHERE ip=?",
@@ -403,7 +403,7 @@ public class ExitPoolService {
                 String.class, code, KIND_HOME, System.currentTimeMillis() - CANDIDATE_FRESH_MS);
         if (ips.isEmpty()) return R.ok(Map.of("queued", 0));
         if (!ipQualityService.reputationConfigured()) {
-            return R.err("还没有配置 IPQualityScore 或 AbuseIPDB 的密钥，可以在“IP 质量检测”页面配置后再检测");
+            return R.err("还没有配置 IPQualityScore 或 AbuseIPDB 的密钥，请先在“家宽出口”页面点击“配置密钥”保存后再检测");
         }
         if (!checking.compareAndSet(false, true)) return R.err("上一批检测还没有完成，请稍后再试");
         checker.execute(() -> {
