@@ -32,6 +32,6 @@ r=api('ops-issues/verify',{'id':issue['id']})[1];assert r['code']==0,r
 assert sql(f"SELECT phase FROM ops_issue WHERE id={issue['id']}")=='awaiting_verification', 'missing resource must never pass verification'
 code,result=api('ops-issues/list',role=1);assert code==403 or result.get('code') in [403,-1],(code,result)
 # Removed controllers must not remain reachable in a clean packaged backend.
-for path in ['aws-access/list','docker-apps/overview']:
+for path in ['aws-access/list','docker-apps/overview','quality-lab/overview','bandwidth-test/overview','udp-quic-diagnostic/overview','ip-quality/overview','server-assets/list','topology/graph']:
  code,result=api(path);assert code==404 or result.get('code')==404,(path,code,result)
 print('Operations workflow real MySQL/API checks passed')

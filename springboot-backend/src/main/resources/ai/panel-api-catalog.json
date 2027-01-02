@@ -63,16 +63,6 @@
     ]
   },
   {
-    "module": "BandwidthTestController",
-    "routes": [
-      "POST /api/v1/bandwidth-test/overview",
-      "POST /api/v1/bandwidth-test/save",
-      "POST /api/v1/bandwidth-test/run",
-      "POST /api/v1/bandwidth-test/delete",
-      "POST /api/v1/bandwidth-test/detail"
-    ]
-  },
-  {
     "module": "CaptchaController",
     "routes": [
       "POST /api/v1/captcha/check",
@@ -156,15 +146,6 @@
       "POST /api/v1/forward/diagnose",
       "POST /api/v1/forward/route-events",
       "POST /api/v1/forward/update-order"
-    ]
-  },
-  {
-    "module": "IpQualityController",
-    "routes": [
-      "POST /api/v1/ip-quality/overview",
-      "POST /api/v1/ip-quality/run",
-      "POST /api/v1/ip-quality/history",
-      "POST /api/v1/ip-quality/providers/save"
     ]
   },
   {
@@ -383,27 +364,6 @@
     ]
   },
   {
-    "module": "QualityLabController",
-    "routes": [
-      "POST /api/v1/quality-lab/overview",
-      "POST /api/v1/quality-lab/preflight",
-      "POST /api/v1/quality-lab/save",
-      "POST /api/v1/quality-lab/run",
-      "POST /api/v1/quality-lab/toggle",
-      "POST /api/v1/quality-lab/delete",
-      "POST /api/v1/quality-lab/detail",
-      "POST /api/v1/quality-lab/report"
-    ]
-  },
-  {
-    "module": "ServerAssetController",
-    "routes": [
-      "POST /api/v1/server-assets/list",
-      "POST /api/v1/server-assets/save",
-      "POST /api/v1/server-assets/delete"
-    ]
-  },
-  {
     "module": "ServicePublishingController",
     "routes": [
       "POST /api/v1/service-publishing/home-proxy/create",
@@ -501,12 +461,6 @@
     ]
   },
   {
-    "module": "TopologyController",
-    "routes": [
-      "POST /api/v1/topology/graph"
-    ]
-  },
-  {
     "module": "TunnelController",
     "routes": [
       "POST /api/v1/tunnel/create",
@@ -520,16 +474,6 @@
       "POST /api/v1/tunnel/user/tunnel",
       "POST /api/v1/tunnel/precheck",
       "POST /api/v1/tunnel/diagnose"
-    ]
-  },
-  {
-    "module": "UdpQuicDiagnosticController",
-    "routes": [
-      "POST /api/v1/udp-quic-diagnostic/overview",
-      "POST /api/v1/udp-quic-diagnostic/save",
-      "POST /api/v1/udp-quic-diagnostic/run",
-      "POST /api/v1/udp-quic-diagnostic/delete",
-      "POST /api/v1/udp-quic-diagnostic/detail"
     ]
   },
   {

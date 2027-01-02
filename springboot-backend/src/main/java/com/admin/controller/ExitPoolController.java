@@ -42,6 +42,9 @@ public class ExitPoolController {
     }
 
     @RequireRole @PostMapping("/settings") public R settings() { return service.settings(); }
+    @RequireRole @LogAnnotation @PostMapping("/reputation-providers") public R saveReputationProviders(@RequestBody Map<String, Object> body) {
+        return service.saveReputationProviders(body);
+    }
     @RequireRole @LogAnnotation @PostMapping("/settings/save") public R saveSettings(@RequestBody Map<String, Object> body) {
         Object value = body == null ? null : body.get("maxFraudScore");
         try {

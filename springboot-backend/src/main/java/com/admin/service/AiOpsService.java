@@ -338,7 +338,7 @@ public class AiOpsService {
               + " selected nodes; health: status and 24h/7d availability of selected nodes, their tunnels and forwards"
               + " plus recent route switches; traffic: panel hourly traffic, busiest forwards and private proxies;"
               + " exits: private proxy exits (VPNGate pools, Mysterium, WARP, custom); metrics: CPU/memory/throughput"
-              + " history (5-min samples, 7 days); probes: scheduled line-quality probes and bandwidth tests."
+              + " history (5-min samples, 7 days)."
               + " Read-only; does not grant API execution.",
           "parameters", Map.of("type", "object", "properties", Map.of("section", Map.of("type", "string",
               "enum", AiPanelContext.SECTIONS)), "required", List.of("section"), "additionalProperties", false))));
@@ -376,15 +376,6 @@ public class AiOpsService {
               + " updates, reboot required, users with shells and authorized keys. Report risks by priority.",
           "parameters", Map.of("type", "object", "properties", Map.of("nodeId", Map.of("type", "integer")),
               "required", List.of("nodeId"), "additionalProperties", false))));
-      list.add(Map.of("type", "function", "function", Map.of("name", "node_speed_test",
-          "description", "Measure real TCP bandwidth and RTT between two selected nodes (both directions, 4 streams,"
-              + " 3-15 s, at most 50 MB per stream and direction; uses port 5201 on the target). Consumes traffic;"
-              + " run only when throughput between nodes matters.",
-          "parameters", Map.of("type", "object", "properties", Map.of(
-              "sourceNodeId", Map.of("type", "integer"),
-              "targetNodeId", Map.of("type", "integer"),
-              "seconds", Map.of("type", "integer", "description", "3-15, default 8")),
-              "required", List.of("sourceNodeId", "targetNodeId"), "additionalProperties", false))));
     }
     for (String name :
         List.of(
@@ -565,11 +556,6 @@ public class AiOpsService {
     }
     models.removeIf(String::isBlank);
     return new ArrayList<>(models);
-  }
-
-  Object nodeSpeedTest(long source, long target, int seconds) {
-    if (networkTools == null) throw new IllegalStateException("节点测速不可用");
-    return networkTools.speedTest(source, target, seconds);
   }
 
   JSONObject inspectUpgrade(long node) {

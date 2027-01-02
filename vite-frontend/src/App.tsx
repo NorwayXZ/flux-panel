@@ -18,7 +18,6 @@ const ProfilePage = lazy(() => import("@/pages/profile"));
 const ConfigPage = lazy(() => import("@/pages/config"));
 const UpdatePage = lazy(() => import("@/pages/update"));
 const ServicePublishingPage = lazy(() => import("@/pages/service-publishing"));
-const TopologyPage = lazy(() => import("@/pages/topology"));
 const PortResourcesPage = lazy(() => import("@/pages/port-resources"));
 const CrossEntryFailoverPage = lazy(
   () => import("@/pages/cross-entry-failover"),
@@ -29,10 +28,8 @@ const SmartEntryPage = lazy(() => import("@/pages/smart-entry"));
 const DnsSettingsPage = lazy(() => import("@/pages/dns-settings"));
 const PrivateProxyPage = lazy(() => import("@/pages/private-proxy"));
 const AiOpsPage = lazy(() => import("@/pages/ai-ops"));
-const QualityLabPage = lazy(() => import("@/pages/quality-lab"));
 const ExitPoolPage = lazy(() => import("@/pages/exit-pool"));
 const PrivateNetworkPage = lazy(() => import("@/pages/private-network"));
-const ServerAssetsPage = lazy(() => import("@/pages/server-assets"));
 const DynamicDnsPage = lazy(() => import("@/pages/dynamic-dns"));
 const HomeAccessPage = lazy(() => import("@/pages/home-access"));
 const HomeDevicesPage = lazy(() => import("@/pages/home-devices"));
@@ -352,14 +349,6 @@ function App() {
               }
               path="/source-ip-entry"
             />
-            <Route
-              element={
-                <ProtectedRoute adminOnly>
-                  <TopologyPage />
-                </ProtectedRoute>
-              }
-              path="/topology"
-            />
             <Route element={<LegacyModuleRedirect to="/operations/checks" />} path="/system-self-check" />
             <Route
               element={
@@ -376,14 +365,6 @@ function App() {
                 </ProtectedRoute>
               }
               path="/dynamic-dns"
-            />
-            <Route
-              element={
-                <ProtectedRoute adminOnly useSimpleLayout={true}>
-                  <ServerAssetsPage />
-                </ProtectedRoute>
-              }
-              path="/server-assets"
             />
             <Route
               element={
@@ -485,14 +466,6 @@ function App() {
             <Route element={<LegacyModuleRedirect to="/devices" />} path="/home-devices" />
             <Route element={<LegacyModuleRedirect to="/network-detection/diagnostics" />} path="/network-tools" />
             <Route
-              element={
-                <ProtectedRoute adminOnly>
-                  <QualityLabPage />
-                </ProtectedRoute>
-              }
-              path="/quality-lab"
-            />
-            <Route
               path="/ai-ops"
               element={
                 <ProtectedRoute adminOnly>
@@ -500,11 +473,7 @@ function App() {
                 </ProtectedRoute>
               }
             />
-            <Route element={<LegacyModuleRedirect to="/network-detection/bandwidth" />} path="/bandwidth-test" />
-            <Route element={<LegacyModuleRedirect to="/network-detection/client-speed" />} path="/client-speed-test" />
-            <Route element={<LegacyModuleRedirect to="/network-detection/udp-quic" />} path="/udp-quic-diagnostic" />
             <Route element={<LegacyModuleRedirect to="/forward?tab=line-strategy" />} path="/multi-line-aggregation" />
-            <Route element={<LegacyModuleRedirect to="/network-detection/ip-quality" />} path="/ip-quality" />
             <Route
               element={
                 <ProtectedRoute>

@@ -2,6 +2,8 @@
 
 本文件是各版本的一行摘要汇总（原 README「近期版本」栏目）。每个版本的完整说明见仓库 `.github/release-notes.md` 与 [GitHub Releases](https://github.com/NorwayXZ/flux-panel/releases)。
 
+`2.85.2` 面板轻量化精简：移除网络质量实验室、服务器间带宽测试、本机单线程测速、UDP/QUIC 诊断、独立节点 IP 质量检测页、服务器资产记账页及全链路拓扑图，清理常驻轮询/线程池与 `exceljs`、`@cloudflare/speedtest`、`@xyflow/react`、`@dagrejs/dagre` 前端重依赖；保留轻量网络诊断（Ping/TCP/DNS/路由）与家宽出口池（低风险密钥移入家宽出口页内配置）。仅更新面板，Agent 保持 `2.85.0`。
+
 `2.85.1` 入口容灾联动 Agent 动态 DDNS 与国内判墙自动恢复：节点 DDNS 自动同步节点/隧道公网地址并直通通知容灾、同机换 IP 重连立即放行、容灾故障期 15 秒快轮询新 IP，新增国内连通性探测源（探测源离线不误切、换新 IP 先经国内验活并清理旧 IP 惩罚后自动归队）。仅更新面板，Agent 保持 `2.85.0`。
 
 `2.85.0` 私人代理与用户授权新增 Tsubasa 抗丢包 UDP 隧道协议：节点按需下载并校验 SHA-256 的 `tsubasa-tun` / `yamabiko` `v312.25` 运行时，支持无特征混淆与 Chrome HTTP/3（QUIC）伪装、流量统计、端到端自检、`tsubasa://` 分享链接及独立 Yamabiko 订阅。面板和 Agent 均为 `2.85.0`。

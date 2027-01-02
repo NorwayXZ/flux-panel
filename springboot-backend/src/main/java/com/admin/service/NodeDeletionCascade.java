@@ -48,11 +48,7 @@ public class NodeDeletionCascade {
             "ai_ops_change.node_id", "terminal_session_audit.node_id", "service_telemetry_latest.node_id",
             "service_telemetry_sample.node_id", "service_traffic_daily.node_id", "node_metric_sample.node_id",
             "node_disk_sample.node_id", "quality_probe_task.source_node_id", "quality_probe_task.target_node_id",
-            "quality_probe_run.source_node_id", "bandwidth_test_task.source_node_id",
-            "bandwidth_test_task.target_node_id", "bandwidth_test_run.source_node_id",
-            "bandwidth_test_run.target_node_id", "udp_quic_diagnostic_task.source_node_id",
-            "udp_quic_diagnostic_task.target_node_id", "udp_quic_diagnostic_run.source_node_id",
-            "udp_quic_diagnostic_run.target_node_id", "protocol_probe_run.node_id", "protocol_probe_run.probe_node_id",
+            "quality_probe_run.source_node_id", "protocol_probe_run.node_id", "protocol_probe_run.probe_node_id",
             "system_self_check_run.scope_node_id", "domain_route.node_id", "domain_route.backend_node_id",
             "domain_route_backend.backend_node_id", "private_proxy.node_id", "server_asset.node_id",
             "port_pool.node_id");
@@ -125,12 +121,6 @@ public class NodeDeletionCascade {
             "DELETE FROM quality_probe_run WHERE source_node_id=:node "
                     + "OR task_id IN (SELECT id FROM quality_probe_task WHERE source_node_id=:node OR target_node_id=:node)",
             "DELETE FROM quality_probe_task WHERE source_node_id=:node OR target_node_id=:node",
-            "DELETE FROM bandwidth_test_run WHERE source_node_id=:node OR target_node_id=:node "
-                    + "OR task_id IN (SELECT id FROM bandwidth_test_task WHERE source_node_id=:node OR target_node_id=:node)",
-            "DELETE FROM bandwidth_test_task WHERE source_node_id=:node OR target_node_id=:node",
-            "DELETE FROM udp_quic_diagnostic_run WHERE source_node_id=:node OR target_node_id=:node "
-                    + "OR task_id IN (SELECT id FROM udp_quic_diagnostic_task WHERE source_node_id=:node OR target_node_id=:node)",
-            "DELETE FROM udp_quic_diagnostic_task WHERE source_node_id=:node OR target_node_id=:node",
             "DELETE FROM protocol_probe_run WHERE node_id=:node OR probe_node_id=:node",
             "DELETE FROM system_self_check_finding WHERE (resource_type='node' AND resource_id=:node) "
                     + "OR run_id IN (SELECT id FROM system_self_check_run WHERE scope_node_id=:node)",

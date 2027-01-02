@@ -2140,9 +2140,8 @@ public class CrossEntryFailoverService {
         List<Map<String, Object>> rows;
         try {
             rows = jdbcTemplate.queryForList("SELECT COALESCE(NULLIF(n.server_ip,''),n.ip,t.in_ip) AS entryHost,"
-                    + "COALESCE(n.name,CONCAT('节点',t.in_node_id)) AS nodeName,f.name AS forwardName,"
-                    + "a.provider AS assetProvider,a.asn AS assetAsn FROM forward f JOIN tunnel t ON t.id=f.tunnel_id "
-                    + "LEFT JOIN node n ON n.id=t.in_node_id LEFT JOIN server_asset a ON a.node_id=t.in_node_id WHERE f.id=?",
+                    + "COALESCE(n.name,CONCAT('节点',t.in_node_id)) AS nodeName,f.name AS forwardName "
+                    + "FROM forward f JOIN tunnel t ON t.id=f.tunnel_id LEFT JOIN node n ON n.id=t.in_node_id WHERE f.id=?",
                     member.get("forwardId"));
         } catch (DataAccessException e) {
             log.debug("Cross-entry node address lookup failed: {}", e.getMessage());
@@ -2153,8 +2152,7 @@ public class CrossEntryFailoverService {
         String host = StringUtils.trimToEmpty(Objects.toString(row.get("entryHost"), ""));
         if (host.isEmpty() || host.equalsIgnoreCase(StringUtils.trimToEmpty(Objects.toString(member.get("entryHost"), "")))) return host;
         String signature = IpLiteralUtil.isLiteral(host)
-                ? CrossEntryTopology.signature(host, Objects.toString(row.get("assetProvider"), ""),
-                        Objects.toString(row.get("assetAsn"), ""),
+                ? CrossEntryTopology.signature(host, "", "",
                         Objects.toString(row.get("nodeName"), "") + " " + Objects.toString(row.get("forwardName"), ""))
                 : Objects.toString(member.get("topologySignature"), "");
         jdbcTemplate.update("UPDATE cross_entry_failover_member SET entry_host=?,topology_signature=?,updated_time=? WHERE id=?",
@@ -3826,10 +3824,9 @@ public class CrossEntryFailoverService {
         String placeholders = distinctIds.stream().map(id -> "?").collect(Collectors.joining(","));
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("SELECT f.id,f.name,f.tunnel_id AS tunnelId,f.in_port AS inPort,f.status,"
                         + "COALESCE(f.protocol_mode,'tcp') AS protocolMode,t.in_node_id AS inNodeId,"
-                        + "COALESCE(NULLIF(n.server_ip,''),n.ip,t.in_ip) AS entryHost,COALESCE(n.name,CONCAT('节点',t.in_node_id)) AS nodeName,"
-                        + "a.provider AS assetProvider,a.asn AS assetAsn "
+                        + "COALESCE(NULLIF(n.server_ip,''),n.ip,t.in_ip) AS entryHost,COALESCE(n.name,CONCAT('节点',t.in_node_id)) AS nodeName "
                         + "FROM forward f JOIN tunnel t ON t.id=f.tunnel_id LEFT JOIN node n ON n.id=t.in_node_id "
-                        + "LEFT JOIN server_asset a ON a.node_id=t.in_node_id WHERE f.id IN (" + placeholders + ") FOR UPDATE",
+                        + "WHERE f.id IN (" + placeholders + ") FOR UPDATE",
                 distinctIds.toArray());
         Map<Long, Map<String, Object>> byId = rows.stream().collect(Collectors.toMap(row -> number(row.get("id")).longValue(), row -> row));
         List<Map<String, Object>> ordered = new ArrayList<>();
@@ -3855,9 +3852,7 @@ public class CrossEntryFailoverService {
             String address = !syncedAddresses.isEmpty() ? syncedAddresses.get(0) : resolveAddress(host, recordType);
             if (!entryAddresses.add(address)) throw new IllegalArgumentException("候选入口必须使用不同的公网 IP");
             row.put("entryAddress", address);
-            row.put("topologySignature", CrossEntryTopology.signature(address,
-                    Objects.toString(row.get("assetProvider"), ""),
-                    Objects.toString(row.get("assetAsn"), ""),
+            row.put("topologySignature", CrossEntryTopology.signature(address, "", "",
                     Objects.toString(row.get("nodeName"), "") + " " + Objects.toString(row.get("name"), "")));
             ordered.add(row);
         }

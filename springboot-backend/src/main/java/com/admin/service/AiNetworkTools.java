@@ -18,12 +18,10 @@ public class AiNetworkTools {
   private static final Pattern URL = Pattern.compile("^https?://[A-Za-z0-9.\\-\\[\\]:]{1,260}(?:/[A-Za-z0-9._~%/!$&()*+,;=:@?\\-]{0,500})?$");
   private final JdbcTemplate db;
   private final AiLegacyDiagnostics terminal;
-  private final BandwidthTestService bandwidth;
 
-  public AiNetworkTools(JdbcTemplate db, AiLegacyDiagnostics terminal, BandwidthTestService bandwidth) {
+  public AiNetworkTools(JdbcTemplate db, AiLegacyDiagnostics terminal) {
     this.db = db;
     this.terminal = terminal;
-    this.bandwidth = bandwidth;
   }
 
   /** Resolves a target node to its public address, so the model can probe between panel nodes. */
@@ -45,10 +43,6 @@ public class AiNetworkTools {
     result.put("target", target);
     if (port != null) result.put("port", port);
     return result;
-  }
-
-  Map<String, Object> speedTest(long source, long target, int seconds) {
-    return bandwidth.runAdHoc(source, target, seconds);
   }
 
   /** Drops the echoed submission and terminal carriage returns before the header line. */

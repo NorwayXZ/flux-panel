@@ -205,8 +205,7 @@ public class AiOpsAutomation {
     config.put("nodeIds", new ArrayList<>(nodes));
     JSONArray tools = new JSONArray();
     for (Object tool : nodes.isEmpty() ? AiOpsService.generalTools(config) : AiOpsService.tools(config)) {
-      String toolName = ((JSONObject) JSON.toJSON(tool)).getJSONObject("function").getString("name");
-      if (!toolName.equals("node_speed_test")) tools.add(tool);
+      tools.add(tool);
     }
     long started = System.currentTimeMillis();
     AiOpsToolSession session = new AiOpsToolSession(ops, config, nodes, started);
@@ -313,9 +312,6 @@ public class AiOpsAutomation {
         .filter(r -> !"ok".equals(r.get("status"))).toList());
     data.put("certificatesExpiring", safe(() -> db.queryForList(
         "SELECT domain,expires_at,state FROM managed_certificate WHERE expires_at IS NOT NULL AND expires_at<? ORDER BY expires_at", now + 21 * 86_400_000L)));
-    data.put("serversExpiring", safe(() -> db.queryForList(
-        "SELECT name,provider,expiry_date FROM server_asset WHERE expiry_date IS NOT NULL AND expiry_date<=? ORDER BY expiry_date",
-        LocalDate.now(ZONE).plusDays(14).toString())));
     data.put("traffic", safe(() -> Map.of(
         "thisWeekBytes", sum("SELECT COALESCE(SUM(flow),0) FROM statistics_flow WHERE created_time>=?", now - week),
         "lastWeekBytes", sum("SELECT COALESCE(SUM(flow),0) FROM statistics_flow WHERE created_time>=? AND created_time<?", now - 2 * week, now - week))));

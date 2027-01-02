@@ -81,7 +81,7 @@ class AiOpsInsightToolsTests {
   void toolsExposeKnowledgeWithoutNodesAndProbesOnlyForSelectedNodes() {
     JSONObject config = JSONObject.parseObject("{\"mode\":\"inspect\",\"allowPanelRead\":true,\"serviceAllowlist\":[]}");
     List<String> names = names(AiOpsService.tools(config));
-    assertTrue(names.containsAll(List.of("panel_knowledge", "inspect_panel", "network_probe", "node_speed_test")), names.toString());
+    assertTrue(names.containsAll(List.of("panel_knowledge", "inspect_panel", "network_probe")), names.toString());
     assertFalse(names.contains("execute_command"), "read-only mode never gains shell access");
     assertEquals(List.of("panel_knowledge", "propose_action", "inspect_panel"), names(AiOpsService.generalTools(config)));
     config.put("upgradeOnly", true);
@@ -93,8 +93,6 @@ class AiOpsInsightToolsTests {
     JSONObject result = session.invoke(call);
     assertFalse(result.getBooleanValue("success"));
     assertTrue(result.getString("error").contains("超出"), result.toString());
-    JSONObject speed = JSONObject.parseObject("{\"id\":\"c2\",\"function\":{\"name\":\"node_speed_test\",\"arguments\":\"{\\\"sourceNodeId\\\":8,\\\"targetNodeId\\\":9}\"}}");
-    assertTrue(session.invoke(speed).getString("error").contains("所选节点"));
   }
 
   private static List<String> names(Object tools) {

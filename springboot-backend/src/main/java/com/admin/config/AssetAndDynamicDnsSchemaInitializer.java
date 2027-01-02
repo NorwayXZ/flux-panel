@@ -19,18 +19,6 @@ public class AssetAndDynamicDnsSchemaInitializer {
     @PostConstruct
     public void initialize() {
         try {
-            jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS server_asset ("
-                    + "id bigint unsigned NOT NULL AUTO_INCREMENT,node_id bigint DEFAULT NULL,name varchar(120) NOT NULL,"
-                    + "provider varchar(100) DEFAULT NULL,region varchar(100) DEFAULT NULL,cpu_spec varchar(100) DEFAULT NULL,"
-                    + "memory_mb int DEFAULT NULL,disk_gb int DEFAULT NULL,bandwidth_mbps int DEFAULT NULL,"
-                    + "currency varchar(8) NOT NULL DEFAULT 'CNY',monthly_cost decimal(12,2) NOT NULL DEFAULT 0,"
-                    + "purchase_date bigint DEFAULT NULL,expiry_date bigint DEFAULT NULL,auto_renew tinyint NOT NULL DEFAULT 0,"
-                    + "ipv4 varchar(64) DEFAULT NULL,ipv6 varchar(128) DEFAULT NULL,asn varchar(32) DEFAULT NULL,"
-                    + "network_line varchar(160) DEFAULT NULL,traffic_plan varchar(160) DEFAULT NULL,tags varchar(500) DEFAULT NULL,"
-                    + "notes text DEFAULT NULL,reminder_enabled tinyint NOT NULL DEFAULT 1,reminder_days varchar(64) NOT NULL DEFAULT '30,7,3,1,0',"
-                    + "created_time bigint NOT NULL,updated_time bigint NOT NULL,PRIMARY KEY(id),UNIQUE KEY uk_server_asset_node(node_id),"
-                    + "KEY idx_server_asset_expiry(expiry_date)"
-                    + ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
             jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS dynamic_dns_provider ("
                     + "id bigint unsigned NOT NULL AUTO_INCREMENT,name varchar(100) NOT NULL,provider varchar(24) NOT NULL,"
                     + "credential_a varchar(2048) NOT NULL,credential_b varchar(2048) DEFAULT NULL,enabled tinyint NOT NULL DEFAULT 1,"

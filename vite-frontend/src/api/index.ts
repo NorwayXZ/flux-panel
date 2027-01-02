@@ -188,54 +188,6 @@ export const runSystemSelfCheck = (nodeId?: number, connectorId?: number) =>
 export const resetAgentIdentityBaseline = (nodeId: number) =>
   Network.post<string>("/system-self-check/identity/reset", { nodeId });
 
-export interface ServerAsset {
-  id: number;
-  nodeId?: number;
-  nodeName?: string;
-  nodeStatus?: number;
-  name: string;
-  provider?: string;
-  region?: string;
-  cpuSpec?: string;
-  memoryMb?: number;
-  diskGb?: number;
-  bandwidthMbps?: number;
-  currency: string;
-  monthlyCost: number;
-  purchaseDate?: number;
-  expiryDate?: number;
-  remainingDays?: number;
-  autoRenew: boolean;
-  ipv4?: string;
-  ipv6?: string;
-  asn?: string;
-  networkLine?: string;
-  trafficPlan?: string;
-  tags?: string;
-  notes?: string;
-  reminderEnabled: boolean;
-  reminderDays: string;
-  createdTime: number;
-  updatedTime: number;
-}
-
-export interface ServerAssetOverview {
-  items: ServerAsset[];
-  summary: {
-    total: number;
-    expiringSoon: number;
-    expired: number;
-    costByCurrency: Array<{ currency: string; monthlyCost: number }>;
-  };
-}
-
-export const getServerAssets = () =>
-  Network.post<ServerAssetOverview>("/server-assets/list");
-export const saveServerAsset = (data: Partial<ServerAsset>) =>
-  Network.post("/server-assets/save", data);
-export const deleteServerAsset = (id: number) =>
-  Network.post("/server-assets/delete", { id });
-
 export type DynamicDnsProviderType = "cloudflare" | "dnspod" | "aliyun";
 export interface DynamicDnsProviderOption {
   optionKey: string;
@@ -764,6 +716,10 @@ export interface ExitPoolOverview {
   minAgentVersion: string;
   maxFraudScore?: number | null;
   reputationChecking?: boolean;
+  reputationProviders?: {
+    ipqsConfigured: boolean;
+    abuseipdbConfigured: boolean;
+  };
   countries: ExitCountry[];
   groups: ExitGroup[];
   lastRefreshAt?: number;
@@ -1472,6 +1428,10 @@ export const switchOwnExit = (id: number) =>
 export interface ExitPoolSettings {
   maxFraudScore?: number | null;
   checking?: boolean;
+  reputationProviders?: {
+    ipqsConfigured: boolean;
+    abuseipdbConfigured: boolean;
+  };
 }
 export const getExitPoolSettings = () =>
   Network.post<ExitPoolSettings>("/exit-pool/settings", {});
@@ -1479,6 +1439,16 @@ export const saveExitPoolSettings = (maxFraudScore: number | null) =>
   Network.post<ExitPoolSettings>("/exit-pool/settings/save", {
     maxFraudScore,
   });
+export const saveExitPoolReputationProviders = (data: {
+  ipqsApiKey?: string;
+  abuseipdbApiKey?: string;
+  clearIpqs?: boolean;
+  clearAbuseipdb?: boolean;
+}) =>
+  Network.post<{ ipqsConfigured: boolean; abuseipdbConfigured: boolean }>(
+    "/exit-pool/reputation-providers",
+    data,
+  );
 export const checkExitCountry = (country: string) =>
   Network.post<{ queued: number }>("/exit-pool/check-country", { country });
 export const switchExit = (groupId: number, memberId?: number) =>
@@ -1521,7 +1491,7 @@ export const runNetworkDiagnostic = (data: {
   timeoutMs?: number;
 }) => Network.post<NetworkDiagnosticResult>("/network-tools/run", data);
 
-export interface QualityLabNode {
+export interface NetworkNodeSummary {
   id: number;
   name: string;
   ip?: string;
@@ -1530,393 +1500,6 @@ export interface QualityLabNode {
   version?: string;
   networkLine?: string;
 }
-export interface QualityProbeTask {
-  id: number;
-  name: string;
-  sourceNodeId: number;
-  sourceNodeName: string;
-  sourceNodeStatus: number;
-  sourceNodeVersion?: string;
-  sourceLine?: string;
-  targetType: "custom" | "node";
-  targetNodeId?: number;
-  targetNodeName?: string;
-  targetHost: string;
-  port: number;
-  protocol: "tcp" | "tls" | "http" | "https";
-  path: string;
-  serverName?: string;
-  ipFamily: "auto" | "ipv4" | "ipv6";
-  sampleCount: number;
-  timeoutMs: number;
-  intervalMinutes: number;
-  retentionDays: number;
-  enabled: boolean | number;
-  running: boolean | number;
-  nextRunAt?: number;
-  lastRunAt?: number;
-  lastStatus: "pending" | "running" | "success" | "partial" | "failed";
-  lastError?: string;
-  p50Ms?: number;
-  p95Ms?: number;
-  p99Ms?: number;
-  jitterMs?: number;
-  failureRate?: number;
-  tcpAvgMs?: number;
-  tlsAvgMs?: number;
-  ttfbAvgMs?: number;
-  latestIpFamily?: string;
-  latestStartedAt?: number;
-}
-export interface QualityRun {
-  id: number;
-  status: string;
-  resolvedAddress?: string;
-  ipFamily: string;
-  protocol: string;
-  dnsMs: number;
-  tcpAvgMs?: number;
-  tlsAvgMs?: number;
-  ttfbAvgMs?: number;
-  p50Ms?: number;
-  p95Ms?: number;
-  p99Ms?: number;
-  jitterMs: number;
-  failureRate: number;
-  successCount: number;
-  sampleCount: number;
-  httpStatus?: number;
-  error?: string;
-  startedAt: number;
-  finishedAt: number;
-}
-export interface QualityAggregate {
-  runs: number;
-  tcpAvgMs: number;
-  tlsAvgMs: number;
-  ttfbAvgMs: number;
-  p50Ms: number;
-  p95Ms: number;
-  p99Ms: number;
-  jitterMs: number;
-  failureRate: number;
-  interruptions: number;
-  lastRunAt: number;
-}
-export interface QualityComparison {
-  label: string | number;
-  runs: number;
-  p95Ms?: number;
-  jitterMs?: number;
-  failureRate?: number;
-}
-export interface QualityLabOverview {
-  minimumAgentVersion: string;
-  nodes: QualityLabNode[];
-  tasks: QualityProbeTask[];
-  summary: {
-    total: number;
-    enabled: number;
-    healthy: number;
-    degraded: number;
-    failed: number;
-  };
-  lineProfiles: QualityComparison[];
-}
-export interface QualityLabDetail {
-  task: QualityProbeTask;
-  range: string;
-  summary: QualityAggregate;
-  runs: QualityRun[];
-  ipComparison: QualityComparison[];
-  lineComparison: QualityComparison[];
-  hourComparison: QualityComparison[];
-}
-export type QualityProbeTaskInput = Omit<
-  QualityProbeTask,
-  | "id"
-  | "sourceNodeName"
-  | "sourceNodeStatus"
-  | "sourceNodeVersion"
-  | "sourceLine"
-  | "targetNodeName"
-  | "running"
-  | "nextRunAt"
-  | "lastRunAt"
-  | "lastStatus"
-  | "lastError"
-  | "p50Ms"
-  | "p95Ms"
-  | "p99Ms"
-  | "jitterMs"
-  | "failureRate"
-  | "tcpAvgMs"
-  | "tlsAvgMs"
-  | "ttfbAvgMs"
-  | "latestIpFamily"
-  | "latestStartedAt"
-> & { id?: number };
-export interface QualityProbePreflight {
-  reachable: boolean;
-  message: string;
-  error?: string;
-  resolvedAddress?: string;
-  ipFamily?: string;
-  tcpMs?: number;
-}
-export const getQualityLabOverview = () =>
-  Network.post<QualityLabOverview>("/quality-lab/overview");
-export const preflightQualityProbeTask = (data: QualityProbeTaskInput) =>
-  Network.post<QualityProbePreflight>("/quality-lab/preflight", data);
-export const saveQualityProbeTask = (data: QualityProbeTaskInput) =>
-  Network.post<QualityLabOverview>("/quality-lab/save", data);
-export const runQualityProbeTask = (id: number) =>
-  Network.post<{ id: number; state: string; message: string }>(
-    "/quality-lab/run",
-    { id },
-  );
-export const toggleQualityProbeTask = (id: number, enabled: boolean) =>
-  Network.post<QualityLabOverview>("/quality-lab/toggle", { id, enabled });
-export const deleteQualityProbeTask = (id: number) =>
-  Network.post("/quality-lab/delete", { id });
-export const getQualityLabDetail = (id: number, range: "24h" | "7d" | "30d") =>
-  Network.post<QualityLabDetail>("/quality-lab/detail", { id, range });
-export const getQualityLabReport = (id: number, range: "24h" | "7d" | "30d") =>
-  Network.post<{ filename: string; content: string; generatedAt: number }>(
-    "/quality-lab/report",
-    { id, range },
-  );
-
-export interface BandwidthTestTask {
-  id: number;
-  name: string;
-  sourceNodeId: number;
-  sourceNodeName: string;
-  sourceNodeStatus: number;
-  sourceNodeVersion?: string;
-  targetNodeId: number;
-  targetNodeName: string;
-  targetNodeStatus: number;
-  targetNodeVersion?: string;
-  listenPort: number;
-  protocol: "tcp" | "udp";
-  direction: "upload" | "download" | "bidirectional";
-  streams: number;
-  durationSeconds: number;
-  maximumMegabytes: number;
-  retentionDays: number;
-  running: boolean | number;
-  lastStatus: "pending" | "running" | "success" | "failed";
-  lastError?: string;
-  lastRunAt?: number;
-  uploadMbps?: number;
-  downloadMbps?: number;
-  totalMbps?: number;
-  latestDurationMs?: number;
-  successfulStreams?: number;
-  failedStreams?: number;
-  latestStartedAt?: number;
-  rttMs?: number;
-  retransmits?: number;
-  retransmissionRate?: number;
-  packetsSent?: number;
-  packetsReceived?: number;
-  packetsLost?: number;
-  packetLossPercent?: number;
-  jitterMs?: number;
-  outOfOrderPackets?: number;
-}
-export interface BandwidthTestRun {
-  id: number;
-  status: string;
-  protocol: "tcp" | "udp";
-  direction: string;
-  streams: number;
-  durationMs: number;
-  uploadBytes: number;
-  downloadBytes: number;
-  uploadMbps: number;
-  downloadMbps: number;
-  totalMbps: number;
-  cpuPercent?: number;
-  memoryUsed?: number;
-  memoryPercent?: number;
-  successfulStreams: number;
-  failedStreams: number;
-  error?: string;
-  startedAt: number;
-  finishedAt: number;
-  rttMs?: number;
-  retransmits: number;
-  retransmissionRate: number;
-  packetsSent: number;
-  packetsReceived: number;
-  packetsLost: number;
-  packetLossPercent: number;
-  jitterMs: number;
-  outOfOrderPackets: number;
-}
-export interface BandwidthTestOverview {
-  minimumAgentVersion: string;
-  nodes: QualityLabNode[];
-  tasks: BandwidthTestTask[];
-  summary: {
-    total: number;
-    running: number;
-    success: number;
-    failed: number;
-    peakMbps: number;
-  };
-}
-export type BandwidthTestTaskInput = Pick<
-  BandwidthTestTask,
-  | "name"
-  | "sourceNodeId"
-  | "targetNodeId"
-  | "listenPort"
-  | "protocol"
-  | "direction"
-  | "streams"
-  | "durationSeconds"
-  | "maximumMegabytes"
-  | "retentionDays"
-> & { id?: number };
-export const getBandwidthTestOverview = () =>
-  Network.post<BandwidthTestOverview>("/bandwidth-test/overview");
-export const saveBandwidthTestTask = (data: BandwidthTestTaskInput) =>
-  Network.post<BandwidthTestOverview>("/bandwidth-test/save", data);
-export const runBandwidthTestTask = (id: number) =>
-  Network.post<{ id: number; state: string; message: string }>(
-    "/bandwidth-test/run",
-    { id },
-  );
-export const deleteBandwidthTestTask = (id: number) =>
-  Network.post<BandwidthTestOverview>("/bandwidth-test/delete", { id });
-export const getBandwidthTestDetail = (id: number) =>
-  Network.post<{ taskId: number; runs: BandwidthTestRun[] }>(
-    "/bandwidth-test/detail",
-    { id },
-  );
-
-export interface UdpQuicNode extends QualityLabNode {
-  compatible?: boolean;
-}
-export interface UdpQuicDiagnosticTask {
-  id: number;
-  name: string;
-  sourceNodeId: number;
-  sourceNodeName: string;
-  sourceNodeStatus: number;
-  sourceNodeVersion?: string;
-  targetType: "node" | "custom";
-  targetNodeId?: number;
-  targetNodeName?: string;
-  targetNodeStatus?: number;
-  targetNodeVersion?: string;
-  targetHost?: string;
-  port: number;
-  mode: "udp_echo" | "quic";
-  serverName?: string;
-  ipFamily: "auto" | "ipv4" | "ipv6";
-  sampleCount: number;
-  timeoutMs: number;
-  packetSize: number;
-  idleTimeoutSeconds: number;
-  alpn?: string;
-  verifyCertificate: boolean | number;
-  retentionDays: number;
-  running: boolean | number;
-  lastStatus: "pending" | "running" | "success" | "partial" | "failed";
-  lastError?: string;
-  lastRunAt?: number;
-  resolvedAddress?: string;
-  successCount?: number;
-  latestSampleCount?: number;
-  failureRate?: number;
-  packetLossPercent?: number;
-  rttAvgMs?: number;
-  jitterMs?: number;
-  natIdleAlive?: boolean | number;
-  quicHandshakeAvgMs?: number;
-  diagnosis?: string;
-  latestStartedAt?: number;
-}
-export interface UdpQuicDiagnosticRun {
-  id: number;
-  status: "success" | "partial" | "failed";
-  targetHost: string;
-  resolvedAddress?: string;
-  ipFamily: string;
-  port: number;
-  mode: "udp_echo" | "quic";
-  packetSize: number;
-  sampleCount: number;
-  successCount: number;
-  failureRate: number;
-  packetLossPercent: number;
-  rttMinMs?: number;
-  rttAvgMs?: number;
-  rttMaxMs?: number;
-  jitterMs?: number;
-  natIdleSeconds?: number;
-  natIdleAlive?: boolean | number;
-  quicHandshakeAvgMs?: number;
-  alpn?: string;
-  diagnosis?: string;
-  error?: string;
-  samplesJson?: string;
-  startedAt: number;
-  finishedAt: number;
-}
-export interface UdpQuicDiagnosticOverview {
-  minimumAgentVersion: string;
-  nodes: UdpQuicNode[];
-  tasks: UdpQuicDiagnosticTask[];
-  summary: {
-    total: number;
-    running: number;
-    success: number;
-    degraded: number;
-    failed: number;
-  };
-}
-export type UdpQuicDiagnosticInput = Pick<
-  UdpQuicDiagnosticTask,
-  | "name"
-  | "sourceNodeId"
-  | "targetType"
-  | "targetNodeId"
-  | "targetHost"
-  | "port"
-  | "mode"
-  | "serverName"
-  | "ipFamily"
-  | "sampleCount"
-  | "timeoutMs"
-  | "packetSize"
-  | "idleTimeoutSeconds"
-  | "alpn"
-  | "verifyCertificate"
-  | "retentionDays"
-> & { id?: number };
-export const getUdpQuicDiagnosticOverview = () =>
-  Network.post<UdpQuicDiagnosticOverview>("/udp-quic-diagnostic/overview");
-export const saveUdpQuicDiagnosticTask = (data: UdpQuicDiagnosticInput) =>
-  Network.post<UdpQuicDiagnosticOverview>("/udp-quic-diagnostic/save", data);
-export const runUdpQuicDiagnosticTask = (id: number) =>
-  Network.post<{ id: number; state: string; message: string }>(
-    "/udp-quic-diagnostic/run",
-    { id },
-  );
-export const deleteUdpQuicDiagnosticTask = (id: number) =>
-  Network.post<UdpQuicDiagnosticOverview>("/udp-quic-diagnostic/delete", {
-    id,
-  });
-export const getUdpQuicDiagnosticDetail = (id: number) =>
-  Network.post<{ taskId: number; runs: UdpQuicDiagnosticRun[] }>(
-    "/udp-quic-diagnostic/detail",
-    { id },
-  );
 
 export interface VirtualLanConnector {
   id: number;
@@ -1961,7 +1544,7 @@ export interface VirtualLanNetwork {
 }
 export interface VirtualLanOverview {
   minimumAgentVersion: string;
-  nodes: QualityLabNode[];
+  nodes: NetworkNodeSummary[];
   connectors: VirtualLanConnector[];
   networks: VirtualLanNetwork[];
 }
@@ -1986,91 +1569,6 @@ export const refreshVirtualLan = (id: number) =>
   Network.post<VirtualLanOverview>("/virtual-lan/refresh", { id });
 export const deleteVirtualLan = (id: number) =>
   Network.post<VirtualLanOverview>("/virtual-lan/delete", { id });
-
-export interface IpQualityServiceResult {
-  name: string;
-  state: "available" | "restricted" | "unavailable" | "unknown";
-  httpStatus?: number;
-  latencyMs: number;
-  detail?: string;
-}
-export interface IpQualityPortResult {
-  name: string;
-  host: string;
-  port: number;
-  reachable: boolean;
-  latencyMs: number;
-  error?: string;
-}
-export interface IpQualityBlacklistResult {
-  provider: string;
-  listed: boolean;
-  status: string;
-  answer?: string;
-  detail?: string;
-}
-export interface IpQualityRiskSource {
-  name: string;
-  configured: boolean;
-  status: string;
-  score?: number;
-  proxy?: boolean;
-  vpn?: boolean;
-  tor?: boolean;
-  recentAbuse?: boolean;
-  bot?: boolean;
-  totalReports?: number;
-  lastReportedAt?: string;
-  usageType?: string;
-  error?: string;
-}
-export interface IpQualityScan {
-  scanId?: number;
-  scanStatus?: string;
-  publicIpv4?: string;
-  publicIpv6?: string;
-  countryCode?: string;
-  country?: string;
-  region?: string;
-  city?: string;
-  asn?: string;
-  organization?: string;
-  networkType?: string;
-  riskScore?: number;
-  riskLevel?: string;
-  confidence?: string;
-  riskSources: Record<string, IpQualityRiskSource>;
-  blacklist: IpQualityBlacklistResult[];
-  unlockResults: IpQualityServiceResult[];
-  dns: {
-    configuredResolvers?: string[];
-    observedResolvers?: string[];
-    error?: string;
-  };
-  ports: IpQualityPortResult[];
-  scanError?: string;
-  startedAt?: number;
-  finishedAt?: number;
-}
-export interface IpQualityNode extends QualityLabNode, IpQualityScan {}
-export interface IpQualityOverview {
-  minimumAgentVersion: string;
-  nodes: IpQualityNode[];
-  providers: { ipqsConfigured: boolean; abuseipdbConfigured: boolean };
-  summary: { total: number; running: number; tested: number; highRisk: number };
-}
-export const getIpQualityOverview = () =>
-  Network.post<IpQualityOverview>("/ip-quality/overview");
-export const runIpQualityScan = (nodeId: number) =>
-  Network.post<IpQualityOverview>("/ip-quality/run", { nodeId });
-export const getIpQualityHistory = (nodeId: number) =>
-  Network.post<{ scans: IpQualityScan[] }>("/ip-quality/history", { nodeId });
-export const saveIpQualityProviders = (data: {
-  ipqsApiKey: string;
-  abuseipdbApiKey: string;
-  clearIpqs: boolean;
-  clearAbuseipdb: boolean;
-}) => Network.post<IpQualityOverview>("/ip-quality/providers/save", data);
 
 export interface PrivateNetworkMember {
   id: number;
@@ -2114,7 +1612,7 @@ export interface PrivateNetworkGroup {
 }
 export interface PrivateNetworkOverview {
   minimumAgentVersion: string;
-  nodes: QualityLabNode[];
+  nodes: NetworkNodeSummary[];
   groups: PrivateNetworkGroup[];
 }
 export interface PrivateNetworkSaveInput {
@@ -3164,43 +2662,6 @@ export const deleteDnsProviderAccount = (id: number) =>
     "/dynamic-dns/overview",
   ]);
 
-export interface TopologyResourceNode {
-  [key: string]: unknown;
-  id: string;
-  type:
-    | "user"
-    | "domain"
-    | "forward"
-    | "tunnel"
-    | "node"
-    | "mapping"
-    | "connector"
-    | "service";
-  label: string;
-  subtitle: string;
-  status: "healthy" | "degraded" | "offline" | "failed" | "paused";
-  path: string;
-  ownerUserId: number;
-}
-
-export interface TopologyResourceEdge {
-  id: string;
-  source: string;
-  target: string;
-  label: string;
-  status: string;
-  active: boolean;
-}
-
-export interface TopologyGraph {
-  nodes: TopologyResourceNode[];
-  edges: TopologyResourceEdge[];
-  summary: { nodes: number; links: number; healthy: number; abnormal: number };
-}
-
-export const getTopologyGraph = () =>
-  Network.post<TopologyGraph>("/topology/graph");
-
 // 用户级卡片布局
 export const getLayoutOrder = (scope: string) =>
   Network.post<string[]>("/layout/order", { scope });
@@ -3362,7 +2823,6 @@ export interface TelegramNotificationSettings {
   forwardEnabled: boolean;
   forwardRepeatLimit: number;
   recoveryEnabled: boolean;
-  assetExpiryEnabled: boolean;
   dynamicDnsEnabled: boolean;
   loginOutsideWhitelistEnabled: boolean;
   loginAllowedCidrs: string;

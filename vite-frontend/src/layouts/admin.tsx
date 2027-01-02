@@ -19,7 +19,6 @@ import {
   Boxes,
   ChevronDown,
   ChevronRight,
-  FlaskConical,
   Home,
   House,
   KeyRound,
@@ -28,11 +27,9 @@ import {
   Menu,
   MonitorCog,
   Moon,
-  Network,
   PanelLeftClose,
   PanelLeftOpen,
   RadioTower,
-  Server,
   ShieldCheck,
   Sun,
   Waypoints,
@@ -161,11 +158,6 @@ export default function AdminLayout({
       icon: <ShieldCheck className="h-5 w-5" />,
     },
     {
-      path: "/topology",
-      label: "链路拓扑",
-      icon: <Network className="h-5 w-5" />,
-    },
-    {
       path: "/service-publishing",
       label: "内网映射",
       icon: <RadioTower className="h-5 w-5" />,
@@ -195,13 +187,7 @@ export default function AdminLayout({
       path: "/network-detection/diagnostics",
       label: "网络检测",
       icon: <Wrench className="h-5 w-5" />,
-      activePaths: ["/network-detection/diagnostics", "/network-detection/bandwidth", "/network-detection/client-speed", "/network-detection/udp-quic", "/network-detection/ip-quality"],
-      adminOnly: true,
-    },
-    {
-      path: "/quality-lab",
-      label: "质量实验室",
-      icon: <FlaskConical className="h-5 w-5" />,
+      activePaths: ["/network-detection/diagnostics"],
       adminOnly: true,
     },
     {
@@ -247,12 +233,6 @@ export default function AdminLayout({
         "/dns-settings",
         "/dynamic-dns",
       ],
-      adminOnly: true,
-    },
-    {
-      path: "/server-assets",
-      label: "服务器资产",
-      icon: <Server className="h-5 w-5" />,
       adminOnly: true,
     },
     {
@@ -338,12 +318,10 @@ export default function AdminLayout({
       label: "监控与检测",
       paths: [
         "/operations/issues",
-        "/topology",
         "/network-detection/diagnostics",
-        "/quality-lab",
       ],
     },
-    { label: "系统管理", paths: ["/ai-ops", "/server-assets", "/config", "/update"] },
+    { label: "系统管理", paths: ["/ai-ops", "/config", "/update"] },
     { label: "帮助", paths: ["/guide"] },
   ];
 

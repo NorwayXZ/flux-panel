@@ -90,7 +90,6 @@ const toolLabels: Record<string, string> = {
   inspect_panel: "读取面板",
   panel_knowledge: "查询面板手册",
   network_probe: "网络诊断",
-  node_speed_test: "节点测速",
   check_nodes: "批量检查",
   execute_command: "运行命令",
   inspect_disk: "检查磁盘",
@@ -138,12 +137,7 @@ function ToolRow({
   const args = parseArgs(event.call?.function?.arguments);
   const ok = !!event.result?.success;
   const data = event.result?.data;
-  const target =
-    name === "node_speed_test"
-      ? `${nodeName(Number(args.sourceNodeId))} → ${nodeName(Number(args.targetNodeId))}`
-      : args.nodeId
-        ? nodeName(Number(args.nodeId))
-        : args.section || "";
+  const target = args.nodeId ? nodeName(Number(args.nodeId)) : args.section || "";
   const detail =
     args.command ||
     args.service ||

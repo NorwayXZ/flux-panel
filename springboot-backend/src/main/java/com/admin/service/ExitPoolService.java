@@ -214,6 +214,7 @@ public class ExitPoolService {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("minAgentVersion", MIN_AGENT_VERSION);
         result.put("maxFraudScore", maxFraudScore());
+        result.put("reputationProviders", ipQualityService.providerStatus());
         result.put("reputationChecking", checking.get());
         result.put("countries", countryRows());
         result.put("groups", groups);
@@ -366,15 +367,20 @@ public class ExitPoolService {
     public R settings() {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("maxFraudScore", maxFraudScore());
+        result.put("reputationProviders", ipQualityService.providerStatus());
         result.put("checking", checking.get());
         return R.ok(result);
+    }
+
+    public R saveReputationProviders(Map<String, Object> body) {
+        return R.ok(ipQualityService.saveProviders(body));
     }
 
     /** 设置或关闭“只用低风险出口”。已在使用但超过上限的出口会在下一轮调度里被换掉。 */
     public R saveSettings(Integer maxFraudScore) {
         if (maxFraudScore != null && (maxFraudScore < 0 || maxFraudScore > 100)) return R.err("欺诈分上限应为 0 到 100");
         if (maxFraudScore != null && !ipQualityService.reputationConfigured()) {
-            return R.err("“只用低风险出口”需要欺诈分，请先在“IP 质量检测”页面配置 IPQualityScore 密钥");
+            return R.err("“只用低风险出口”需要欺诈分，请先在当前页配置 IPQualityScore 或 AbuseIPDB 密钥");
         }
         jdbc.update("INSERT INTO exit_pool_setting (id,max_fraud_score,updated_time) VALUES (1,?,?) "
                 + "ON DUPLICATE KEY UPDATE max_fraud_score=VALUES(max_fraud_score), updated_time=VALUES(updated_time)",

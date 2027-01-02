@@ -487,11 +487,6 @@ public class DynamicDnsService {
                     ip, now, nodeId, ip);
             jdbcTemplate.update("UPDATE tunnel SET in_ip=?,updated_time=? WHERE in_node_id=? AND (in_ip IS NULL OR in_ip<>?)",
                     ip, now, nodeId, ip);
-            jdbcTemplate.update("UPDATE server_asset SET ipv4=?,updated_time=? WHERE node_id=? AND (ipv4 IS NULL OR ipv4<>?)",
-                    ip, now, nodeId, ip);
-        } else if ("AAAA".equals(normalizedType)) {
-            jdbcTemplate.update("UPDATE server_asset SET ipv6=?,updated_time=? WHERE node_id=? AND (ipv6 IS NULL OR ipv6<>?)",
-                    ip, now, nodeId, ip);
         }
         if (crossEntryFailoverService != null) {
             try {

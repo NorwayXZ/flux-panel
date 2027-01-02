@@ -102,7 +102,6 @@ const EMPTY_NOTIFICATION_SETTINGS: TelegramNotificationSettings = {
   forwardEnabled: true,
   forwardRepeatLimit: 1,
   recoveryEnabled: true,
-  assetExpiryEnabled: true,
   dynamicDnsEnabled: true,
   loginOutsideWhitelistEnabled: false,
   loginAllowedCidrs: "",
@@ -1010,21 +1009,6 @@ function NotificationSettings() {
               onValueChange={(value) => update("dynamicDnsEnabled", value)}
             >
               {settings.dynamicDnsEnabled ? "通知" : "关闭"}
-            </Switch>
-          </div>
-          <div className="grid gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
-            <div>
-              <p className="font-medium text-foreground">服务器到期</p>
-              <p className="mt-1 text-sm text-default-500">
-                按资产中心设置的提前天数提醒
-              </p>
-            </div>
-            <Switch
-              isSelected={settings.assetExpiryEnabled}
-              size="sm"
-              onValueChange={(value) => update("assetExpiryEnabled", value)}
-            >
-              {settings.assetExpiryEnabled ? "通知" : "关闭"}
             </Switch>
           </div>
         </div>

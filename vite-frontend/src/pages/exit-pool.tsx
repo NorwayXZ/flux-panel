@@ -2,6 +2,13 @@ import { useEffect, useState } from "react";
 import { Button } from "@heroui/button";
 import { Chip } from "@heroui/chip";
 import { Input } from "@heroui/input";
+import {
+  Modal,
+  ModalBody,
+  ModalContent,
+  ModalFooter,
+  ModalHeader,
+} from "@heroui/modal";
 import { Spinner } from "@heroui/spinner";
 import { Switch } from "@heroui/switch";
 import { Tab, Tabs } from "@heroui/tabs";
@@ -11,6 +18,7 @@ import {
   Globe2,
   History,
   Home,
+  KeyRound,
   MousePointerClick,
   RefreshCw,
   Shuffle,
@@ -21,6 +29,7 @@ import {
   blockExitMember,
   getExitPoolOverview,
   refreshExitPool,
+  saveExitPoolReputationProviders,
   saveExitPoolSettings,
   switchExit,
   type ExitGroup,
@@ -102,6 +111,30 @@ function ResidentialExits() {
   const [lowRiskOn, setLowRiskOn] = useState(false);
   const [lowRiskLimit, setLowRiskLimit] = useState("50");
   const [savingRisk, setSavingRisk] = useState(false);
+  const [keyModalOpen, setKeyModalOpen] = useState(false);
+  const [ipqsKeyInput, setIpqsKeyInput] = useState("");
+  const [abuseKeyInput, setAbuseKeyInput] = useState("");
+  const [savingKeys, setSavingKeys] = useState(false);
+
+  const saveProviderKeys = async (options?: {
+    clearIpqs?: boolean;
+    clearAbuseipdb?: boolean;
+  }) => {
+    setSavingKeys(true);
+    const response = await saveExitPoolReputationProviders({
+      ipqsApiKey: options?.clearIpqs ? "" : ipqsKeyInput.trim(),
+      abuseipdbApiKey: options?.clearAbuseipdb ? "" : abuseKeyInput.trim(),
+      clearIpqs: Boolean(options?.clearIpqs),
+      clearAbuseipdb: Boolean(options?.clearAbuseipdb),
+    });
+
+    setSavingKeys(false);
+    if (response.code !== 0) return toast.error(response.msg || "保存密钥失败");
+    setIpqsKeyInput("");
+    setAbuseKeyInput("");
+    toast.success("风险情报密钥已更新");
+    void load();
+  };
 
   useEffect(() => {
     if (!overview) return;
@@ -242,14 +275,44 @@ function ResidentialExits() {
 
           <section className="flex flex-col gap-3 rounded-lg border border-divider px-5 py-4 md:flex-row md:items-center md:justify-between">
             <div className="min-w-0">
-              <div className="text-sm font-medium">只用低风险出口</div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-medium">只用低风险出口</span>
+                {overview?.reputationProviders?.ipqsConfigured ||
+                overview?.reputationProviders?.abuseipdbConfigured ? (
+                  <Chip color="success" size="sm" variant="flat">
+                    {[
+                      overview?.reputationProviders?.ipqsConfigured
+                        ? "IPQS"
+                        : "",
+                      overview?.reputationProviders?.abuseipdbConfigured
+                        ? "AbuseIPDB"
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" + ")}{" "}
+                    已配置
+                  </Chip>
+                ) : (
+                  <Chip color="default" size="sm" variant="flat">
+                    未配置密钥
+                  </Chip>
+                )}
+              </div>
               <p className="mt-0.5 text-xs text-default-500">
-                开启后，自动选择、自动切换和手动切换都只使用做过深度检测、欺诈分不高于上限的家宽出口。需要先在“IP
-                质量检测”页面配置 IPQualityScore
+                开启后，自动选择、自动切换和手动切换都只使用做过深度检测、欺诈分不高于上限的家宽出口。需先配置
+                IPQualityScore 或 AbuseIPDB
                 密钥；新连上的出口会自动检测一次，消耗一次额度。
               </p>
             </div>
-            <div className="flex flex-none items-center gap-3">
+            <div className="flex flex-none flex-wrap items-center gap-2.5">
+              <Button
+                size="sm"
+                startContent={<KeyRound size={14} />}
+                variant="flat"
+                onPress={() => setKeyModalOpen(true)}
+              >
+                配置密钥
+              </Button>
               <Input
                 aria-label="欺诈分上限"
                 className="w-28"
@@ -550,6 +613,110 @@ function ResidentialExits() {
         target={eventsTarget}
         onClose={() => setEventsTarget(null)}
       />
+      <Modal
+        isOpen={keyModalOpen}
+        size="lg"
+        onOpenChange={(open) => setKeyModalOpen(open)}
+      >
+        <ModalContent>
+          <ModalHeader>配置风险情报密钥</ModalHeader>
+          <ModalBody className="space-y-4">
+            <p className="text-xs text-default-500">
+              密钥使用面板加密保存，仅用于家宽出口的欺诈分与滥用分检测。留空不会覆盖已保存的密钥。
+            </p>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-foreground">
+                  IPQualityScore API Key（欺诈分，低风险出口必需）
+                </span>
+                {overview?.reputationProviders?.ipqsConfigured ? (
+                  <div className="flex items-center gap-2">
+                    <Chip color="success" size="sm" variant="flat">
+                      已保存
+                    </Chip>
+                    <Button
+                      color="danger"
+                      isDisabled={savingKeys}
+                      size="sm"
+                      variant="light"
+                      onPress={() => void saveProviderKeys({ clearIpqs: true })}
+                    >
+                      清除
+                    </Button>
+                  </div>
+                ) : (
+                  <span className="text-default-400">未配置</span>
+                )}
+              </div>
+              <Input
+                autoComplete="off"
+                placeholder={
+                  overview?.reputationProviders?.ipqsConfigured
+                    ? "已保存密钥，输入新值可替换"
+                    : "粘贴 IPQualityScore API Key"
+                }
+                type="password"
+                value={ipqsKeyInput}
+                onValueChange={setIpqsKeyInput}
+              />
+            </div>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-foreground">
+                  AbuseIPDB API Key（可选，补充滥用举报分）
+                </span>
+                {overview?.reputationProviders?.abuseipdbConfigured ? (
+                  <div className="flex items-center gap-2">
+                    <Chip color="success" size="sm" variant="flat">
+                      已保存
+                    </Chip>
+                    <Button
+                      color="danger"
+                      isDisabled={savingKeys}
+                      size="sm"
+                      variant="light"
+                      onPress={() =>
+                        void saveProviderKeys({ clearAbuseipdb: true })
+                      }
+                    >
+                      清除
+                    </Button>
+                  </div>
+                ) : (
+                  <span className="text-default-400">未配置</span>
+                )}
+              </div>
+              <Input
+                autoComplete="off"
+                placeholder={
+                  overview?.reputationProviders?.abuseipdbConfigured
+                    ? "已保存密钥，输入新值可替换"
+                    : "粘贴 AbuseIPDB API Key"
+                }
+                type="password"
+                value={abuseKeyInput}
+                onValueChange={setAbuseKeyInput}
+              />
+            </div>
+          </ModalBody>
+          <ModalFooter>
+            <Button variant="light" onPress={() => setKeyModalOpen(false)}>
+              关闭
+            </Button>
+            <Button
+              color="primary"
+              isDisabled={!ipqsKeyInput.trim() && !abuseKeyInput.trim()}
+              isLoading={savingKeys}
+              onPress={async () => {
+                await saveProviderKeys();
+                setKeyModalOpen(false);
+              }}
+            >
+              保存密钥
+            </Button>
+          </ModalFooter>
+        </ModalContent>
+      </Modal>
     </div>
   );
 }

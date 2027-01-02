@@ -11,17 +11,14 @@ import {
   BookOpen,
   Bot,
   Boxes,
-  CloudCog,
   Combine,
   GitBranch,
   Globe2,
-  Gauge,
   Home,
   House,
   KeyRound,
   LayoutDashboard,
   LockKeyhole,
-  MapPinned,
   Network,
   RadioTower,
   RefreshCw,
@@ -636,7 +633,7 @@ const entries: GuideEntry[] = [
     id: "network-tools",
     category: "tools",
     title: "网络诊断",
-    path: "/network-detection/diagnostics",
+    path: "/network-detection",
     icon: Wrench,
     adminOnly: true,
     summary: "从指定节点执行 Ping、TCP、DNS 和路由跟踪。",
@@ -657,179 +654,6 @@ const entries: GuideEntry[] = [
       "Ping 不通不代表 TCP 服务一定不可用，应继续做 TCP 检测。",
       "面板服务器视角与节点视角不同，入口容灾当前使用面板侧探测。",
     ],
-  },
-  {
-    id: "quality-lab",
-    category: "tools",
-    title: "网络质量实验室",
-    path: "/quality-lab",
-    icon: Activity,
-    adminOnly: true,
-    summary: "使用现有 Agent 长期记录 TCP、TLS、TTFB、分位延迟、抖动和失败率。",
-    purpose:
-      "一次诊断只能说明当下是否连通。质量实验室将多轮样本按时间保存，用 P50、P95、P99、抖动和失败率判断线路在晚高峰及不同协议族下是否稳定。",
-    prerequisites: [
-      "执行节点 Agent 2.36.0 或更高版本。",
-      "两台节点互测时，目标端口必须真实监听并允许来源节点访问。",
-    ],
-    steps: [
-      "新建质量任务，选择执行节点和任意目标，或选择另一台节点互测。",
-      "选择 TCP、TLS、HTTP 或 HTTPS，并设置 IPv4、IPv6或自动选择。",
-      "先保持自动探测关闭并运行一次，确认目标、端口和 TLS 域名正确。",
-      "确认后启用自动探测，在质量详情中查看趋势、时段和线路对比并下载报告。",
-    ],
-    result:
-      "形成可按时间、协议族和来源线路比较的长期质量画像，并可下载 Markdown 报告。",
-    notes: [
-      "任务默认关闭，不创建或不启用任务就不会产生后台探测流量。",
-      "运营商对比依据服务器资产中填写的线路标签，不等同于真实家庭电信、联通或移动探针。",
-      "删除质量任务只删除质量历史，不会修改节点、隧道、转发、DNS 或端口。",
-    ],
-  },
-  {
-    id: "bandwidth-test",
-    category: "tools",
-    title: "真实带宽测试",
-    path: "/network-detection/bandwidth",
-    icon: Gauge,
-    adminOnly: true,
-    summary:
-      "让两个节点或节点到目标之间执行 TCP/UDP 吞吐、RTT、抖动、丢包和重传测试。",
-    purpose:
-      "真实带宽测试用于回答“这两台服务器之间到底能跑多少”“UDP 有没有丢包”“多并发是否比单并发更快”。它比普通 Ping 更接近实际转发承载能力，适合上线新线路前做验收，也适合排查家庭中转、跨境中转和落地出口速度不达标的问题。",
-    prerequisites: [
-      "至少一台在线节点；节点间互测时两端 Agent 都必须在线。",
-      "测试端口需要能被临时监听和访问，云厂商安全组与系统防火墙不能阻断。",
-      "大流量测试会真实消耗服务器流量，尤其是跨境和按量计费线路。",
-    ],
-    steps: [
-      "新建任务，选择执行节点和目标节点或目标地址。",
-      "选择 TCP 或 UDP、测试方向、持续时间、并发流数和最大带宽。",
-      "先用小并发短时间测试确认连通，再提高时长和并发测上限。",
-      "查看吞吐、RTT、抖动、丢包、乱序、重传和历史结果。",
-      "将结果与质量实验室长期数据结合，判断是瞬时拥塞还是长期线路问题。",
-    ],
-    result:
-      "获得接近真实业务链路的吞吐和丢包数据，帮助决定线路是否适合做入口、中转或出口。",
-    notes: [
-      "并发流数表示同时开多少条测试连接；单线程体验看 1 条，多连接下载可看多条。",
-      "UDP 丢包和抖动比平均速度更重要，丢包高时游戏、QUIC、Hysteria2 和语音体验会明显变差。",
-      "测试结果受测试时段、CPU、网卡、限速、运营商 QoS 和服务商流量策略影响。",
-    ],
-    keywords: "真实带宽 iperf TCP UDP 并发流数 丢包 抖动 重传 RTT",
-  },
-  {
-    id: "client-speed-test",
-    category: "tools",
-    title: "本机单线程测速",
-    path: "/network-detection/client-speed",
-    icon: Activity,
-    adminOnly: true,
-    summary:
-      "在当前浏览器里使用 Cloudflare 测速端点测本机网络的单线程下载、上传、延迟、抖动、丢包和出口信息。",
-    purpose:
-      "本机单线程测速解决的是“我这台电脑或手机当前网络到公网测速点能跑多少”。它不经过 Agent，也不代表某个节点服务器的出口速度，而是帮助你判断本地宽带、5G、浏览器、DNS 或当前网络环境是否正常。",
-    prerequisites: [
-      "当前浏览器能访问 Cloudflare Speedtest 端点。",
-      "浏览器没有被插件、系统代理或公司网络限制大文件请求。",
-      "需要测超过 1G 级别单线程时，把最大下载量调大，避免测试太早结束。",
-    ],
-    steps: [
-      "打开页面，按需要选择标准或深度测试。",
-      "设置最大下载量、最大上传量、单线程/多阶段参数和是否启用上传测试。",
-      "点击开始后不要切换网络，等待延迟、下载、上传和质量阶段完成。",
-      "查看平均速度、峰值速度、已传输数据、空载延迟、负载延迟、抖动、丢包、IP、ASN、Cloudflare 机房和历史记录。",
-      "需要留档时复制结果或下载报告。",
-    ],
-    result:
-      "得到当前本机网络视角的测速结果，可用于判断问题是在本地网络、运营商、代理协议还是服务器线路。",
-    notes: [
-      "这是本机到 Cloudflare 的测试，不是 CloudNest 节点之间的真实带宽测试。",
-      "浏览器测速会受 CORS、浏览器连接调度、CPU 和系统代理影响，极限值可与系统测速工具交叉验证。",
-      "单线程速度低但多线程高，通常说明单连接拥塞、TCP 窗口、路由或中间链路对长连接不友好。",
-    ],
-    keywords: "本机测速 Cloudflare 单线程 下载 上传 延迟 抖动 丢包 IP ASN",
-  },
-  {
-    id: "udp-quic-diagnostic",
-    category: "tools",
-    title: "UDP / QUIC 诊断",
-    path: "/network-detection/udp-quic",
-    icon: RadioTower,
-    adminOnly: true,
-    summary: "专门检测 UDP 端口、UDP Echo 和 QUIC 握手是否可用。",
-    purpose:
-      "很多协议表面 TCP 正常，但 UDP 或 QUIC 被安全组、防火墙、运营商或 NAT 丢弃。UDP / QUIC 诊断把这类问题单独拿出来测，适合排查 Hysteria2、TUIC、WireGuard、QUIC 应用和游戏端口。",
-    prerequisites: [
-      "执行节点在线，目标节点或目标地址可访问。",
-      "UDP Echo 模式通常需要目标节点配合；QUIC 模式需要目标端口真实支持 QUIC/TLS。",
-      "云厂商安全组、系统防火墙和路由器端口转发都必须放行对应 UDP 端口。",
-    ],
-    steps: [
-      "选择 UDP Echo 或 QUIC 模式。",
-      "选择执行节点和目标节点，或填写外部目标地址与端口。",
-      "设置包大小、次数、超时、空闲时间或 QUIC SNI。",
-      "运行诊断后查看成功率、RTT、抖动、丢包、错误阶段和原始结果。",
-      "如果 TCP 可用但 UDP 失败，优先检查安全组、防火墙、NAT 和运营商限制。",
-    ],
-    result: "能明确区分“服务没监听”“UDP 被挡”“QUIC 握手失败”和“网络抖动丢包”。",
-    notes: [
-      "UDP 没有 TCP 那样的连接建立过程，测试成功率和丢包率比单次结果更有意义。",
-      "QUIC 失败不一定是端口不通，也可能是 SNI、证书、ALPN 或服务端协议不匹配。",
-      "普通 Ping 正常不能证明 UDP 或 QUIC 正常。",
-    ],
-    keywords: "UDP QUIC Hysteria2 TUIC WireGuard Echo 丢包 SNI NAT",
-  },
-  {
-    id: "ip-quality",
-    category: "tools",
-    title: "IP 质量检测",
-    path: "/network-detection/ip-quality",
-    icon: MapPinned,
-    adminOnly: true,
-    summary:
-      "检测节点出口 IP 的地区、ASN、风险评分、黑名单、流媒体、ChatGPT、DNS 观察和端口封禁。",
-    purpose:
-      "IP 质量检测用于判断一台出口机器是否适合做落地、代理或服务发布。它把公开地理信息、可选风险服务、DNSBL、流媒体可访问性、ChatGPT 可用性和 DNS 观察结果放在同一页，避免只看地区或只看 Ping 就误判出口质量。",
-    prerequisites: [
-      "执行节点 Agent 版本达到页面显示的最低要求。",
-      "需要风险评分时，在情报源中配置 IPQualityScore 或 AbuseIPDB API Key。",
-      "节点能访问检测目标站点；部分服务会因反自动化返回无法确认。",
-    ],
-    steps: [
-      "打开页面，先在情报源中按需保存风险服务 API Key。",
-      "选择节点点击开始检测，等待地区、风险、黑名单、解锁和 DNS 检查完成。",
-      "打开详情查看各项原始结果、可信度、失败原因和最近历史。",
-      "对高风险、黑名单命中或目标服务不可用的出口，避免用于重要用户或敏感业务。",
-    ],
-    result:
-      "形成节点出口质量档案，帮助决定哪台机器做入口、哪台做中转、哪台做落地出口。",
-    notes: [
-      "没有配置风险服务时不会凭机房标签乱给风险分，只显示暂无风险分。",
-      "服务检测只能证明当前测试时刻可访问，不能保证未来长期解锁。",
-      "DNS 泄漏判断要结合系统配置和权威侧观察，不能只看单个解析器结果。",
-    ],
-    keywords:
-      "IP质量 解锁 ChatGPT Netflix 风险评分 AbuseIPDB IPQS DNSBL DNS泄漏",
-  },
-  {
-    id: "topology",
-    category: "system",
-    title: "全链路拓扑",
-    path: "/topology",
-    icon: GitBranch,
-    summary: "用一张图查看域名、入口、转发、隧道、节点和内网服务之间的关系。",
-    purpose:
-      "拓扑图适合复杂多级隧道和多入口业务。异常组件会变色，帮助判断故障是在入口、转发、隧道、节点还是内网接入端。",
-    prerequisites: ["已有节点、隧道、转发或发布服务时信息最完整。"],
-    steps: [
-      "打开页面查看完整关系图。",
-      "根据颜色定位异常组件。",
-      "点击组件进入对应管理页面处理。",
-      "修复后返回拓扑确认链路恢复。",
-    ],
-    result: "减少在多个页面之间逐项猜测依赖关系的时间。",
-    notes: ["拓扑展示现有资源关系，不会自动修改配置。"],
   },
   {
     id: "system-self-check",
@@ -902,7 +726,7 @@ const entries: GuideEntry[] = [
     ],
     steps: [
       "在“实时对话”直接提问，例如“私人代理的出口怎么换成 Mysterium”或“这条转发为什么慢”。",
-      "选中相关节点后，助手可读取告警、可用率、流量、出口状态和 CPU/内存历史，并从节点做 ping、TCP 延迟、路由追踪、HTTP 计时、DNS 和节点间测速。",
+      "选中相关节点后，助手可读取告警、可用率、流量、出口状态和 CPU/内存历史，并从节点做 ping、TCP 延迟、路由追踪、HTTP 计时和 DNS 检测。",
       "只读模式只检查不修改；切换“允许维护”并开启“完整服务器管理”后，助手可在所选节点执行命令、安装或修复服务。",
       "检查很多台服务器时（如“检查全部节点的磁盘”），助手用批量检查返回逐台状态表，异常标红。",
       "在“健康报告”开启告警自动诊断和每周健康报告：告警持续约 45 秒后自动只读排查，原因和建议写进告警中心并推送 Telegram；每周一 9 点生成健康周报，也可随时“立即生成报告”。",
@@ -915,30 +739,7 @@ const entries: GuideEntry[] = [
     result: "不用逐页查找，助手按面板知识和实际检查结果给出原因和处理步骤。",
     notes: [
       "检查结果会发送给你配置的模型服务。",
-      "节点间测速每次最多产生约 400 MB 流量，并占用目标节点 5201 端口。",
       "资源历史每 5 分钟记录一次、保留 7 天，面板升级后开始积累。",
-    ],
-  },
-  {
-    id: "assets",
-    category: "system",
-    title: "服务器资产",
-    path: "/server-assets",
-    icon: CloudCog,
-    adminOnly: true,
-    summary: "记录服务器厂商、地区、配置、价格、到期时间和续费信息。",
-    purpose:
-      "资产中心管理的是服务器采购和续费资料，不会改变节点上的网络配置。它适合统计月度成本，并在到期前产生提醒。",
-    prerequisites: ["节点可以先存在；资产资料也可按实际采购信息补录。"],
-    steps: [
-      "登记服务器资产并关联节点。",
-      "填写厂商、地区、配置、价格、购买和到期时间。",
-      "补充 IP、ASN、套餐、标签和备注。",
-      "在告警中心启用资产到期 Telegram 通知。",
-    ],
-    result: "服务器成本、归属和续费日期集中可查。",
-    notes: [
-      "删除资产资料不会删除节点；删除节点时资产资料保留，只解除与节点的关联。",
     ],
   },
   {
@@ -1342,13 +1143,13 @@ export default function GuidePage() {
       </div>
 
       <footer className="flex flex-col gap-3 border-t border-divider py-5 text-sm text-default-500 sm:flex-row sm:items-center sm:justify-between">
-        <span>遇到异常时，先看告警中心，再用全链路拓扑和网络诊断定位。</span>
+        <span>遇到异常时，先看告警中心，再用全系统自检和网络诊断定位。</span>
         <div className="flex gap-2">
           <Button
             size="sm"
             startContent={<Activity size={15} />}
             variant="flat"
-            onPress={() => navigate("/monitoring")}
+            onPress={() => navigate("/operations/alerts")}
           >
             告警中心
           </Button>

@@ -56,15 +56,6 @@ final class AiOpsToolSession {
         result.put("success", true);
         return result;
       }
-      if (name.equals("node_speed_test") && allowed.contains(name)) {
-        long source = args.getLongValue("sourceNodeId"), target = args.getLongValue("targetNodeId");
-        if (!nodes.contains(source) || !nodes.contains(target))
-          throw new IllegalArgumentException("测速的两个节点都必须在本轮所选节点中");
-        int seconds = args.containsKey("seconds") ? args.getIntValue("seconds") : 8;
-        result.put("data", ops.nodeSpeedTest(source, target, seconds));
-        result.put("success", true);
-        return result;
-      }
       if (name.equals("inspect_panel") && allowed.contains(name)) {
         result.put("data", ops.inspectPanel(args.getString("section"), nodes));
         result.put("success", true);

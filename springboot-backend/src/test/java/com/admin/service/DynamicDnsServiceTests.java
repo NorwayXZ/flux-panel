@@ -153,9 +153,6 @@ class DynamicDnsServiceTests {
         org.mockito.Mockito.verify(jdbc).update(
                 "UPDATE tunnel SET in_ip=?,updated_time=? WHERE in_node_id=? AND (in_ip IS NULL OR in_ip<>?)",
                 "47.242.88.99", 5000L, 21L, "47.242.88.99");
-        org.mockito.Mockito.verify(jdbc).update(
-                "UPDATE server_asset SET ipv4=?,updated_time=? WHERE node_id=? AND (ipv4 IS NULL OR ipv4<>?)",
-                "47.242.88.99", 5000L, 21L, "47.242.88.99");
         org.mockito.Mockito.verify(failover).notifyNodePublicIp(21L, "ali1.example.com", "A", "47.242.88.99");
     }
 

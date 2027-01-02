@@ -65,14 +65,13 @@ public class AiPanelContext {
       if (metrics == null) throw new IllegalStateException("资源历史不可用");
       return metrics.summary(nodes);
     }
-    if (section.equals("probes")) return probes(nodes, marks);
     throw new IllegalArgumentException("未知面板巡查类别");
   }
 
   @javax.annotation.Resource private NodeMetricHistory metrics;
 
   static final List<String> SECTIONS =
-      List.of("capabilities", "nodes", "alerts", "issues", "routes", "health", "traffic", "exits", "metrics", "probes");
+      List.of("capabilities", "nodes", "alerts", "issues", "routes", "health", "traffic", "exits", "metrics");
 
   /** Known current problems: open alerts and the non-healthy findings of the latest self-check. */
   private Object issues() {
@@ -199,21 +198,6 @@ public class AiPanelContext {
         "SELECT node_id,last_test_at,last_test_ok,last_test_ip,last_test_country,last_test_latency,last_error FROM warp_account WHERE node_id IN (" + marks + ")", args)));
     result.put("customExits", safe(() -> db.queryForList(
         "SELECT id,name,protocol,last_test_at,last_test_ok,last_test_ip,last_test_country,last_test_latency,last_test_error FROM proxy_exit ORDER BY id LIMIT 50")));
-    return result;
-  }
-
-  /** Latest scheduled line-quality probes and node-to-node bandwidth tests involving the nodes. */
-  private Object probes(Set<Long> nodes, String marks) {
-    Map<String, Object> result = new LinkedHashMap<>();
-    Object[] twice = java.util.stream.Stream.concat(nodes.stream(), nodes.stream()).toArray();
-    result.put("qualityProbes", safe(() -> db.queryForList(
-        "SELECT t.id,t.name,t.source_node_id,t.target_host,t.port,t.protocol,r.status,r.dns_ms,r.tcp_avg_ms,r.tls_avg_ms,r.ttfb_avg_ms,r.jitter_ms,"
-            + "r.failure_rate,r.http_status,r.error,r.finished_at FROM quality_probe_task t LEFT JOIN quality_probe_run r ON r.id=(SELECT MAX(id) FROM"
-            + " quality_probe_run WHERE task_id=t.id) WHERE t.source_node_id IN (" + marks + ") OR t.target_node_id IN (" + marks + ") LIMIT 40", twice)));
-    result.put("bandwidthTests", safe(() -> db.queryForList(
-        "SELECT task_id,status,source_node_id,target_node_id,protocol,direction,upload_mbps,download_mbps,rtt_ms,retransmission_rate,packet_loss_percent,"
-            + "jitter_ms,error,finished_at FROM bandwidth_test_run WHERE source_node_id IN (" + marks + ") OR target_node_id IN (" + marks + ")"
-            + " ORDER BY id DESC LIMIT 15", twice)));
     return result;
   }
 }

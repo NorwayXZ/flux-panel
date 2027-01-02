@@ -427,19 +427,7 @@ public class MultiLineAggregationService {
     }
 
     private MetricCatalog loadMetricCatalog() {
-        long cutoff = System.currentTimeMillis() - METRIC_WINDOW_MS;
-        Map<String, Map<String, Object>> bandwidth = new LinkedHashMap<>();
-        for (Map<String, Object> row : jdbcTemplate.queryForList("SELECT source_node_id,target_node_id,upload_mbps,download_mbps,total_mbps,rtt_ms,"
-                + "packet_loss_percent,jitter_ms,finished_at FROM bandwidth_test_run WHERE status='success' AND finished_at>=? ORDER BY finished_at DESC", cutoff)) {
-            bandwidth.putIfAbsent(pair(longNumber(row.get("source_node_id")), longNumber(row.get("target_node_id"))), row);
-        }
-        Map<String, Map<String, Object>> quality = new LinkedHashMap<>();
-        for (Map<String, Object> row : jdbcTemplate.queryForList("SELECT q.source_node_id,q.target_node_id,r.tcp_avg_ms,r.p50_ms,r.failure_rate,r.jitter_ms,r.finished_at "
-                + "FROM quality_probe_run r JOIN quality_probe_task q ON q.id=r.task_id WHERE q.target_node_id IS NOT NULL "
-                + "AND r.status IN ('success','partial') AND r.finished_at>=? ORDER BY r.finished_at DESC", cutoff)) {
-            quality.putIfAbsent(pair(longNumber(row.get("source_node_id")), longNumber(row.get("target_node_id"))), row);
-        }
-        return new MetricCatalog(bandwidth, quality);
+        return new MetricCatalog(Map.of(), Map.of());
     }
 
     private PathMeasurement measurement(Tunnel tunnel, MetricCatalog catalog) {
